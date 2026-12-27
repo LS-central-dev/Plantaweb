@@ -1,0 +1,1647 @@
+// @ts-nocheck
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm";
+
+const SUPABASE_URL = "https://vjnmwjssieootdzkqrdw.supabase.co";
+const SUPABASE_KEY = "sb_publishable_x9aw1wpAG6FzUNMDDfZiCw_Ez4CvCAK";
+const TABLA_ESTADO = "estado_app";
+const ID_REGISTRO = "principal";
+
+export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+window.appSupabase = supabase;
+
+const CLAVE_ESTADO = "ls_central_estado_v6_5";
+const MS_DIA = 24 * 60 * 60 * 1000;
+const DIAS_PRUEBA_RECLUTA = 7;
+const MAX_PARTICIPANTES_SALA = 16;
+const MAX_ENTRENAMIENTOS_DIA = 2;
+const MAX_CURSOS_DIA = 1;
+const MAX_MERITO_DOCENCIA_APROBADA = 50;
+
+const ESCALA_RANGOS_BASE = [
+  {
+    nombre: "Recluta",
+    nivelMin: 1,
+    metaPts: 350,
+    nota: "7d prueba · techo 350",
+    funcion: "Formación y adaptación",
+    responsabilidades: [
+      "Conocer y respetar el reglamento interno.",
+      "Participar en entrenamientos y cumplir el período de prueba.",
+      "Aceptar instrucciones sin emitir órdenes oficiales."
+    ],
+    autoridad: "Sin autoridad jerárquica (aspirante en evaluación)."
+  },
+  {
+    nombre: "Soldado raso",
+    nivelMin: 20,
+    metaPts: 900,
+    nota: "Nv. 20 · techo 900",
+    funcion: "Integración y cumplimiento básico",
+    responsabilidades: [
+      "Cumplir normas, asistir a actividades y respetar la cadena de mando.",
+      "Informar novedades o incidencias a superiores.",
+      "Prepararse para ascensos sin administrar ni sancionar personal."
+    ],
+    autoridad: "Miembro oficial sin autoridad de mando."
+  },
+  {
+    nombre: "Cabo segundo",
+    nivelMin: 25,
+    metaPts: 1600,
+    nota: "Nv. 25 · techo 1600 · Pupilo",
+    funcion: "Apoyo al reclutamiento y formación inicial",
+    responsabilidades: [
+      "Recibir, orientar y explicar normas básicas a reclutas.",
+      "Reportar conducta y apoyar en la organización inicial.",
+      "Dar ejemplo de disciplina y compromiso."
+    ],
+    autoridad: "Orienta y supervisa reclutas; no aprueba ascensos ni sanciones mayores."
+  },
+  {
+    nombre: "Cabo primero",
+    nivelMin: 30,
+    metaPts: 2600,
+    nota: "Nv. 30 · techo 2600",
+    funcion: "Supervisión de integrantes",
+    responsabilidades: [
+      "Controlar asistencia, participación y orden en pequeños grupos.",
+      "Comunicar novedades a mandos superiores.",
+      "Recomendar integrantes destacados y apoyar tareas administrativas."
+    ],
+    autoridad: "Instrucciones en su grupo y reporte de incumplimientos."
+  },
+  {
+    nombre: "Sargento segundo",
+    nivelMin: 40,
+    metaPts: 4000,
+    nota: "Nv. 40 · techo 4000 · FE",
+    funcion: "Instrucción y formación básica",
+    responsabilidades: [
+      "Impartir entrenamientos básicos e instruir a tropa.",
+      "Evaluar desempeño, corregir errores y reportar progreso.",
+      "Cumplir requisito base de rango para Fuerzas Especiales."
+    ],
+    autoridad: "Dirige instrucción básica y supervisa rangos inferiores."
+  },
+  {
+    nombre: "Sargento primero",
+    nivelMin: 45,
+    metaPts: 5600,
+    nota: "Nv. 45 · techo 5600",
+    funcion: "Coordinación y supervisión operativa",
+    responsabilidades: [
+      "Coordinar entrenamientos y dirigir escuadras o grupos.",
+      "Supervisar cabos y sargentos segundos.",
+      "Elevar informes y recomendaciones de ascenso."
+    ],
+    autoridad: "Organiza y dirige tropa en su ámbito operativo."
+  },
+  {
+    nombre: "Sargento mayor",
+    nivelMin: 50,
+    metaPts: 7500,
+    nota: "Nv. 50 · techo 7500",
+    funcion: "Supervisión general del personal e instrucción",
+    responsabilidades: [
+      "Supervisar sargentos y verificar cumplimiento de procedimientos.",
+      "Coordinar programas de instrucción y revisar informes de tropa.",
+      "Recomendar ascensos y medidas disciplinarias a oficiales."
+    ],
+    autoridad: "Supervisión general sobre tropa y coordinación instructiva."
+  },
+  {
+    nombre: "Subteniente",
+    nivelMin: 55,
+    metaPts: 9800,
+    nota: "Nv. 55 · techo 9800",
+    funcion: "Dirección de unidades y administración",
+    responsabilidades: [
+      "Dirigir sección, escuadra o unidad y administrar su personal.",
+      "Controlar disciplina, rendimiento y resolver incidencias internas.",
+      "Elaborar informes y reportar novedades al teniente."
+    ],
+    autoridad: "Primer rango de oficiales; mando sobre su unidad."
+  },
+  {
+    nombre: "Teniente",
+    nivelMin: 60,
+    metaPts: 12500,
+    nota: "Nv. 60 · techo 12500 · Edita nv.",
+    funcion: "Supervisar subtenientes y coordinar unidades o división menor",
+    responsabilidades: [
+      "Supervisar subtenientes y coordinar unidades o división menor.",
+      "Revisar informes administrativos y resolver conflictos internos.",
+      "Proponer ascensos y cambios administrativos al capitán."
+    ],
+    autoridad: "Administración y supervisión sobre unidades asignadas."
+  },
+  {
+    nombre: "Capitán",
+    nivelMin: 68,
+    metaPts: 15800,
+    nota: "Nv. 68 · techo 15800",
+    funcion: "Dirección y administración de divisiones",
+    responsabilidades: [
+      "Administrar una división completa y distribuir responsabilidades.",
+      "Supervisar tenientes y subtenientes, y organizar reuniones.",
+      "Presentar informes periódicos y propuestas de mejora."
+    ],
+    autoridad: "Dirección divisional sujeta a políticas del clan."
+  },
+  {
+    nombre: "Teniente coronel",
+    nivelMin: 75,
+    metaPts: 20000,
+    nota: "Nv. 75 · techo 20000 · Revisa doc.",
+    funcion: "Supervisión general sobre mandos y revisión de docencia",
+    responsabilidades: [
+      "Supervisar capitanes, cumplimiento reglamentario y gestión de mandos.",
+      "Coordinar soluciones entre divisiones y revisar informes generales.",
+      "Elevar propuestas a la Plana Mayor y reportar al comandante."
+    ],
+    autoridad: "Supervisión general sobre mandos y revisión de docencia."
+  },
+  {
+    nombre: "Comandante",
+    nivelMin: null,
+    metaPts: 25000,
+    nota: "Techo 25000 · Bajas",
+    funcion: "Dirección ejecutiva y administración general",
+    responsabilidades: [
+      "Coordinar la operación diaria, tenientes coroneles y Plana Mayor.",
+      "Resolver conflictos entre altos mandos y ejecutar decisiones.",
+      "Asumir la dirección en ausencia del General según facultades delegadas."
+    ],
+    autoridad: "Autoridad ejecutiva y administrativa general (bajo el General)."
+  },
+  {
+    nombre: "General",
+    nivelMin: null,
+    metaPts: null,
+    nota: "Mando General",
+    funcion: "Máxima dirección y estabilidad institucional",
+    responsabilidades: [
+      "Representar al clan y fijar políticas, objetivos y reformas.",
+      "Nombrar/remover altos mandos, aprobar ascensos superiores y bajas.",
+      "Resolver conflictos extraordinarios con última palabra estratégica."
+    ],
+    autoridad: "Máxima autoridad institucional de Legión Sombra."
+  }
+];
+
+const SECCIONES_MENU = [
+  { id: "inicio", label: "Inicio", grupo: "General", minRango: "Recluta" },
+  { id: "personal", label: "Personal", grupo: "General", minRango: "Recluta" },
+  { id: "academia", label: "Academia", grupo: "General", minRango: "Recluta" },
+  { id: "legajo", label: "Legajo y Bandeja", grupo: "General", minRango: "Recluta" },
+  { id: "licencias", label: "Licencias", grupo: "Operaciones", minRango: "Recluta" },
+  { id: "progresion", label: "Progresión (Alumnos)", grupo: "Operaciones", minRango: "Subteniente" },
+  { id: "instructores", label: "Instructores (Docencia)", grupo: "Operaciones", minRango: "Subteniente" },
+  { id: "administracion", label: "Administración y Auditoría", grupo: "Mando", minRango: "Teniente coronel" },
+  { id: "ayuda", label: "Reglamento y Ayuda", grupo: "General", minRango: "Recluta" }
+];
+
+const RANGOS_FE_MIN = new Set([
+  "Sargento segundo",
+  "Sargento primero",
+  "Sargento mayor",
+  "Subteniente",
+  "Teniente",
+  "Capitán",
+  "Teniente coronel",
+  "Comandante",
+  "General"
+]);
+
+const RANGOS_MANDO_ADMIN = new Set([
+  "Teniente",
+  "Capitán",
+  "Teniente coronel",
+  "Comandante",
+  "General"
+]);
+
+const RANGOS_REVISA_DOCENCIA = new Set([
+  "Teniente coronel",
+  "Comandante",
+  "General"
+]);
+
+const RANGOS_BAJA_PERMITIDOS = new Set([
+  "Comandante",
+  "General"
+]);
+
+function claveHoy() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function normalizarClave(texto) {
+  return String(texto || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+}
+
+function formatearRestante(ms) {
+  if (ms <= 0) return "Vencido";
+  const totalHoras = Math.floor(ms / (1000 * 60 * 60));
+  const dias = Math.floor(totalHoras / 24);
+  const horas = totalHoras % 24;
+  if (dias > 0) return `${dias}d ${horas}h restantes`;
+  const minutos = Math.max(1, Math.floor((ms / (1000 * 60)) % 60));
+  return `${horas}h ${minutos}m restantes`;
+}
+
+function crearMandoBase(id, nombre, rango, cargo, nivelJuego, estadoTxt) {
+  return {
+    id,
+    nombre,
+    nickJuego: "",
+    discordTag: "",
+    nivelJuego,
+    cargo,
+    rango,
+    division: "Plana Mayor",
+    estado: estadoTxt,
+    esFE: true,
+    excepcionFE: true,
+    merito: 0,
+    entrenamientosRealizados: 1,
+    altaEn: Date.now() - 30 * MS_DIA,
+    claveDiaEntreno: claveHoy(),
+    entrenosHoy: 0,
+    claveDiaCurso: claveHoy(),
+    cursosHoy: 0,
+    pupiloId: "",
+    recomendacion: "Recomendado",
+    instructorRec: "Plana Mayor",
+    cursosAprobados: [],
+    historial: [],
+    sanciones: [],
+    licencias: [],
+    notificaciones: []
+  };
+}
+
+const estadoInicial = {
+  cursos: [
+    { titulo: "CQB (Combate en espacios cerrados)", nivel: "Base · G.T.I.", categoria: "General", bono: 35 },
+    { titulo: "Asalto urbano", nivel: "Intermedio · G.T.I.", categoria: "General", bono: 40 },
+    { titulo: "Paracaidismo", nivel: "Especialidad · Aérea", categoria: "General", bono: 45 },
+    { titulo: "Formaciones de convoy", nivel: "Operativo · Clan", categoria: "General", bono: 35 },
+    { titulo: "Operador titular PvP", nivel: "Destacamento FE", categoria: "Fuerzas Especiales", bono: 50 }
+  ],
+  personal: [
+    crearMandoBase("p-1", "johnn44", "General", "Mando", 73, "Activo · Mando"),
+    crearMandoBase("p-2", "Ying", "Comandante", "Instructor", 85, "Activo"),
+    crearMandoBase("p-3", "Jhon Prens", "Comandante", "Mando", 84, "Activo"),
+    crearMandoBase("p-4", "Ductifull", "Comandante", "Instructor", 83, "Activo")
+  ],
+  escalaRangos: ESCALA_RANGOS_BASE,
+  docencia: [],
+  auditoria: [],
+  vistaLegajo: "publico",
+  rangoSesionPrueba: "General"
+};
+
+let indiceBajaArmado = null;
+let timerBajaArmado = null;
+let seccionActual = "inicio";
+let filasDocencia = [
+  { filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false }
+];
+
+function desarmarBaja() {
+  indiceBajaArmado = null;
+  if (timerBajaArmado) {
+    clearTimeout(timerBajaArmado);
+    timerBajaArmado = null;
+  }
+}
+
+function clonarEstadoInicial() {
+  return JSON.parse(JSON.stringify(estadoInicial));
+}
+
+function normalizarEstadoObjeto(parsed) {
+  const base = clonarEstadoInicial();
+  if (!parsed || typeof parsed !== "object") return base;
+  return {
+    cursos: Array.isArray(parsed.cursos) ? parsed.cursos : base.cursos,
+    personal: Array.isArray(parsed.personal) ? parsed.personal : base.personal,
+    escalaRangos: Array.isArray(parsed.escalaRangos) ? parsed.escalaRangos : base.escalaRangos,
+    docencia: Array.isArray(parsed.docencia) ? parsed.docencia : [],
+    auditoria: Array.isArray(parsed.auditoria) ? parsed.auditoria : [],
+    vistaLegajo: ["publico", "privado", "sanciones", "bandeja"].includes(parsed.vistaLegajo)
+      ? parsed.vistaLegajo
+      : "publico",
+    rangoSesionPrueba: typeof parsed.rangoSesionPrueba === "string"
+      ? parsed.rangoSesionPrueba
+      : "General"
+  };
+}
+
+function cargarEstado() {
+  try {
+    const raw = localStorage.getItem(CLAVE_ESTADO);
+    if (!raw) return clonarEstadoInicial();
+    return normalizarEstadoObjeto(JSON.parse(raw));
+  } catch {
+    return clonarEstadoInicial();
+  }
+}
+
+const estado = cargarEstado();
+
+async function sincronizarSupabaseGuardar() {
+  try {
+    const { error } = await supabase
+      .from(TABLA_ESTADO)
+      .upsert({
+        id: ID_REGISTRO,
+        datos: estado,
+        actualizado_en: new Date().toISOString()
+      });
+    if (error) {
+      console.warn("Supabase guardar:", error.message);
+    }
+  } catch (err) {
+    console.warn("Supabase guardar (red):", err);
+  }
+}
+
+function guardarEstado() {
+  localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
+  sincizarSupabaseGuardar();
+}
+
+async function cargarEstadoDesdeSupabase() {
+  try {
+    const { data, error } = await supabase
+      .from(TABLA_ESTADO)
+      .select("datos")
+      .eq("id", ID_REGISTRO)
+      .maybeSingle();
+
+    if (error) {
+      console.warn("Supabase leer:", error.message);
+      return;
+    }
+    if (data?.datos) {
+      const normalizado = normalizarEstadoObjeto(data.datos);
+      Object.assign(estado, normalizado);
+      localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
+      renderizarTodo();
+    }
+  } catch (err) {
+    console.warn("Supabase leer (red):", err);
+  }
+}
+
+function registrarAuditoria(accion, detalle) {
+  if (!Array.isArray(estado.auditoria)) estado.auditoria = [];
+  estado.auditoria.unshift({
+    id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    actor: `${estado.rangoSesionPrueba} (simulado local)`,
+    accion,
+    detalle,
+    fecha: new Date().toLocaleString("es-AR")
+  });
+  estado.auditoria = estado.auditoria.slice(0, 120);
+}
+
+const tienePermisoMandoLocal = (r) => RANGOS_MANDO_ADMIN.has(r);
+const puedeRevisarDocencia = (r) => RANGOS_REVISA_DOCENCIA.has(r);
+const puedeDarBajaLocal = (r) => RANGOS_BAJA_PERMITIDOS.has(r);
+const indiceRango = (n) => estado.escalaRangos.findIndex((r) => r.nombre === n);
+const obtenerInfoRango = (n) => estado.escalaRangos.find((r) => r.nombre === n) || ESCALA_RANGOS_BASE[0];
+const rangoPermitidoEnMenu = (actual, minR) => {
+  const iA = indiceRango(actual);
+  const iM = indiceRango(minR);
+  return iA === -1 || iM === -1 ? true : iA >= iM;
+};
+const techoMeritoParaRango = (n) => {
+  const idx = indiceRango(n);
+  return idx === -1 ? 350 : (estado.escalaRangos[idx].metaPts ?? 25000);
+};
+
+function normalizarContadoresDiarios(ef) {
+  const hoy = claveHoy();
+  if (ef.claveDiaEntreno !== hoy) {
+    ef.claveDiaEntreno = hoy;
+    ef.entrenosHoy = 0;
+  }
+  if (ef.claveDiaCurso !== hoy) {
+    ef.claveDiaCurso = hoy;
+    ef.cursosHoy = 0;
+  }
+  if (!Array.isArray(ef.licencias)) ef.licencias = [];
+  if (!Array.isArray(ef.sanciones)) ef.sanciones = [];
+  if (!Array.isArray(ef.notificaciones)) ef.notificaciones = [];
+  if (typeof ef.altaEn !== "number") ef.altaEn = Date.now();
+}
+
+function sincronizarCronometros(ef) {
+  normalizarContadoresDiarios(ef);
+  const ahora = Date.now();
+  if (ef.rango === "Recluta") {
+    const vencePrueba = ef.altaEn + DIAS_PRUEBA_RECLUTA * MS_DIA;
+    if (ahora >= vencePrueba && !ef.notificaciones.some((n) => n.tipo === "prueba")) {
+      ef.notificaciones.unshift({
+        id: `notif-prueba-${ef.id}`,
+        tipo: "prueba",
+        titulo: "Etapa de prueba de recluta cumplida",
+        mensaje: `Cumpliste los ${DIAS_PRUEBA_RECLUTA} días de prueba desde tu alta.`,
+        fecha: new Date().toLocaleDateString("es-AR"),
+        leida: false,
+        estadoPostulacion: "pendiente"
+      });
+    }
+  }
+  ef.licencias.forEach((lic) => {
+    if (lic.activa && ahora >= lic.venceEn) {
+      lic.activa = false;
+      if (String(ef.estado || "").toLowerCase().includes("licencia")) ef.estado = "Activo";
+      registrarAuditoria("LICENCIA_VENCIDA", `Licencia de ${ef.nombre} (${lic.motivo}) venció.`);
+    }
+  });
+}
+
+function validarFuerzasEspeciales(rango, nivelJuego, excepcion) {
+  if (excepcion) return { ok: true, motivo: "" };
+  const faltas = [];
+  if (!RANGOS_FE_MIN.has(rango)) faltas.push("requiere Sargento segundo o superior");
+  if (Number(nivelJuego) < 40) faltas.push("requiere nivel 40 o superior");
+  return { ok: faltas.length === 0, motivo: faltas.join(" y ") };
+}
+
+function sincronizarVacanteFE(ef) {
+  const cumple = RANGOS_FE_MIN.has(ef.rango) && Number(ef.nivelJuego) >= 40;
+  if (!cumple || ef.esFE) return;
+  if (ef.notificaciones.some((n) => n.tipo === "vacante_fe" && n.estadoPostulacion === "pendiente")) return;
+  ef.notificaciones.unshift({
+    id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    tipo: "vacante_fe",
+    titulo: "Vacante disponible: Fuerzas Especiales",
+    mensaje: `Cumplís los requisitos (Nivel ${ef.nivelJuego} y rango ${ef.rango}).`,
+    fecha: new Date().toLocaleDateString("es-AR"),
+    leida: false,
+    estadoPostulacion: "pendiente"
+  });
+}
+
+function evaluarAscenso(ef, excepcionPlanaMayor) {
+  const idx = indiceRango(ef.rango);
+  if (idx === -1 || idx >= estado.escalaRangos.length - 1) {
+    return { puede: false, siguiente: null, bloqueos: ["Rango máximo alcanzado."] };
+  }
+  const siguiente = estado.escalaRangos[idx + 1];
+  const bloqueos = [];
+  const techo = techoMeritoParaRango(ef.rango);
+  if (ef.merito < techo) bloqueos.push(`Mérito ${ef.merito} < techo ${techo}.`);
+  if ((ef.entrenamientosRealizados || 0) < 1) bloqueos.push("Requiere al menos 1 entrenamiento.");
+  if (typeof siguiente.nivelMin === "number" && Number(ef.nivelJuego) < siguiente.nivelMin) {
+    bloqueos.push(`Nivel ${ef.nivelJuego} < mínimo ${siguiente.nivelMin}.`);
+  }
+  if (!excepcionPlanaMayor) {
+    if (ef.recomendacion !== "Recomendado") bloqueos.push("Falta recomendación de Instructor.");
+    if (idx >= 2 && !ef.pupiloId) bloqueos.push("Falta pupilo / reemplazo.");
+  }
+  return { puede: bloqueos.length === 0, siguiente, bloqueos };
+}
+
+// Drawer
+const drawer = document.getElementById("menu-drawer");
+const backdrop = document.getElementById("drawer-backdrop");
+const btnMenu = document.getElementById("btn-menu-drawer");
+const btnCerrarDrawer = document.getElementById("btn-cerrar-drawer");
+
+function abrirDrawer() {
+  if (drawer) {
+    drawer.classList.add("abierto");
+    drawer.setAttribute("aria-hidden", "false");
+  }
+  if (backdrop) backdrop.hidden = false;
+  if (btnMenu) btnMenu.setAttribute("aria-expanded", "true");
+}
+
+function cerrarDrawer() {
+  if (drawer) {
+    drawer.classList.remove("abierto");
+    drawer.setAttribute("aria-hidden", "true");
+  }
+  if (backdrop) backdrop.hidden = true;
+  if (btnMenu) btnMenu.setAttribute("aria-expanded", "false");
+}
+
+if (btnMenu) btnMenu.addEventListener("click", abrirDrawer);
+if (btnCerrarDrawer) btnCerrarDrawer.addEventListener("click", cerrarDrawer);
+if (backdrop) backdrop.addEventListener("click", cerrarDrawer);
+
+function activarSeccion(sec) {
+  desarmarBaja();
+  const permitida = SECCIONES_MENU.find(
+    (s) => s.id === sec && rangoPermitidoEnMenu(estado.rangoSesionPrueba, s.minRango)
+  );
+  seccionActual = permitida ? permitida.id : "inicio";
+  document.querySelectorAll(".seccion-panel").forEach((s) => {
+    s.classList.toggle("activa", s.id === `sec-${seccionActual}`);
+  });
+  renderizarMenuDrawer(seccionActual);
+}
+
+function renderizarMenuDrawer(activa) {
+  const cont = document.getElementById("drawer-grupos");
+  const chip = document.getElementById("chip-rango-activo");
+  const sub = document.getElementById("drawer-rango-sub");
+  if (chip) chip.textContent = estado.rangoSesionPrueba;
+  if (sub) sub.textContent = `Rango activo: ${estado.rangoSesionPrueba}`;
+  if (!cont) return;
+
+  const permitidas = SECCIONES_MENU.filter((s) =>
+    rangoPermitidoEnMenu(estado.rangoSesionPrueba, s.minRango)
+  );
+  cont.innerHTML = ["General", "Operaciones", "Mando"]
+    .map((grupo) => {
+      const items = permitidas.filter((s) => s.grupo === grupo);
+      if (!items.length) return "";
+      return `
+        <div>
+          <p class="drawer-grupo-titulo">${grupo}</p>
+          <div class="drawer-lista">
+            ${items
+              .map(
+                (item) => `
+                  <button type="button" class="drawer-item ${item.id === activa ? "activo" : ""}" data-seccion="${item.id}">
+                    ${item.label}
+                  </button>
+                `
+              )
+              .join("")}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  cont.querySelectorAll("[data-seccion]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activarSeccion(btn.dataset.seccion || "inicio");
+      cerrarDrawer();
+    });
+  });
+}
+
+function renderizarInicio() {
+  const ahora = Date.now();
+  const feCount = estado.personal.filter((p) => p.esFE).length;
+  const vacantesPendientes = estado.personal.reduce(
+    (acc, p) =>
+      acc +
+      p.notificaciones.filter((n) => n.tipo === "vacante_fe" && n.estadoPostulacion === "pendiente").length,
+    0
+  );
+
+  const alertas = [];
+  estado.personal.forEach((p) => {
+    if (p.rango === "Recluta") {
+      const vence = p.altaEn + DIAS_PRUEBA_RECLUTA * MS_DIA;
+      alertas.push({
+        titulo: `Recluta en prueba: ${p.nombre}`,
+        detalle: `Desde alta · ${formatearRestante(vence - ahora)}`,
+        badge: ahora >= vence ? "Listo p/ ascenso" : "En curso"
+      });
+    }
+    p.licencias
+      .filter((l) => l.activa)
+      .forEach((l) =>
+        alertas.push({
+          titulo: `Licencia activa: ${p.nombre} (${l.motivo})`,
+          detalle: `Acta ${l.acta || "s/n"} · ${formatearRestante(l.venceEn - ahora)}`,
+          badge: "Licencia"
+        })
+      );
+    p.sanciones
+      .filter((s) => typeof s.venceEn === "number" && s.venceEn > ahora)
+      .forEach((s) =>
+        alertas.push({
+          titulo: `Suspensión: ${p.nombre}`,
+          detalle: `Acta ${s.acta || "s/n"} · ${formatearRestante(s.venceEn - ahora)}`,
+          badge: "Sanción"
+        })
+      );
+  });
+
+  const setTxt = (id, valor) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(valor);
+  };
+  setTxt("metrica-personal", estado.personal.length);
+  setTxt("metrica-fe", feCount);
+  setTxt("metrica-vacantes", vacantesPendientes);
+  setTxt("metrica-alertas", alertas.length);
+
+  const cont = document.getElementById("alertas-cronometros");
+  if (cont) {
+    cont.innerHTML = alertas.length
+      ? alertas
+          .map(
+            (a) => `
+              <article class="item-card">
+                <div class="item-header"><strong>${a.titulo}</strong><span class="badge-pendiente">${a.badge}</span></div>
+                <p class="subtexto">${a.detalle}</p>
+              </article>
+            `
+          )
+          .join("")
+      : `<p class="subtexto">Sin cronómetros activos ni alertas pendientes.</p>`;
+  }
+}
+
+function renderizarPersonal() {
+  const cont = document.getElementById("lista-personal");
+  const inpBuscar = document.getElementById("buscar-personal");
+  const filtroFe = document.getElementById("filtro-fe");
+  if (!cont) return;
+
+  const termino = inpBuscar ? inpBuscar.value.trim().toLowerCase() : "";
+  const soloFE = filtroFe ? filtroFe.checked : false;
+  const puedeAdmin = tienePermisoMandoLocal(estado.rangoSesionPrueba);
+  const puedeBaja = puedeDarBajaLocal(estado.rangoSesionPrueba);
+  const ahora = Date.now();
+
+  const lista = estado.personal
+    .map((ef, idx) => ({ ef, idx }))
+    .filter(({ ef }) => {
+      const okFe = !soloFE || ef.esFE;
+      const okBusq =
+        !termino ||
+        ef.nombre.toLowerCase().includes(termino) ||
+        (ef.nickJuego || "").toLowerCase().includes(termino) ||
+        (ef.discordTag || "").toLowerCase().includes(termino);
+      return okFe && okBusq;
+    });
+
+  if (!lista.length) {
+    cont.innerHTML = `<p class="subtexto">No se encontró ningún efectivo con ese criterio.</p>`;
+    return;
+  }
+
+  cont.innerHTML = lista
+    .map(({ ef, idx }) => {
+      const btnNivel = puedeAdmin
+        ? `<button type="button" class="btn-editar" data-editar-nivel="${idx}">Nivel</button>`
+        : `<button type="button" class="btn-editar" disabled title="Requiere Teniente+">Nivel</button>`;
+      const btnBaja = !puedeBaja
+        ? `<button type="button" class="btn-borrar" disabled title="Solo Comandante y General">Baja</button>`
+        : indiceBajaArmado === idx
+          ? `<button type="button" class="btn-borrar btn-confirmar-baja" data-confirmar-baja="${idx}">Confirmar baja</button>
+             <button type="button" class="btn-editar" data-cancelar-baja="${idx}">Cancelar</button>`
+          : `<button type="button" class="btn-borrar" data-baja="${idx}">Baja</button>`;
+
+      return `
+        <article class="item-card ${ef.esFE ? "item-card-fe" : ""}">
+          <div class="item-header">
+            <strong>${ef.nombre}</strong>
+            <div class="item-acciones">
+              ${ef.esFE ? `<span class="badge-fe">Fuerzas Especiales</span>` : ""}
+              ${
+                ef.rango === "Recluta"
+                  ? `<span class="badge-pendiente">Prueba: ${formatearRestante(ef.altaEn + DIAS_PRUEBA_RECLUTA * MS_DIA - ahora)}</span>`
+                  : ""
+              }
+              <span class="badge-ok">${ef.rango}</span>
+              <button type="button" class="btn-editar" data-ver-legajo="${idx}">Ver perfil</button>
+              <button type="button" class="btn-editar" data-editar-nick="${idx}">Nick</button>
+              ${btnNivel}
+              ${btnBaja}
+            </div>
+          </div>
+          <p class="subtexto">${ef.rango} · Nv. ${ef.nivelJuego} · Mérito: ${ef.merito} · Sesiones hoy: ${ef.entrenosHoy}/${MAX_ENTRENAMIENTOS_DIA}</p>
+        </article>
+      `;
+    })
+    .join("");
+
+  cont.querySelectorAll("[data-ver-legajo]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const sel = document.getElementById("legajo-efectivo");
+      if (sel) sel.value = b.dataset.verLegajo;
+      renderizarLegajo();
+      activarSeccion("legajo");
+    });
+  });
+
+  cont.querySelectorAll("[data-editar-nick]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const ef = estado.personal[Number(b.dataset.editarNick)];
+      if (!ef) return;
+      const nuevo = window.prompt(`Nick en Harekat 2 Online para ${ef.nombre}:`, ef.nickJuego || "");
+      if (nuevo === null) return;
+      ef.nickJuego = nuevo.trim();
+      registrarAuditoria("NICK", `${ef.nombre} → "${ef.nickJuego || "sin asignar"}".`);
+      guardarEstado();
+      renderizarTodo();
+    });
+  });
+
+  cont.querySelectorAll("[data-editar-nivel]").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (!tienePermisoMandoLocal(estado.rangoSesionPrueba)) return;
+      const ef = estado.personal[Number(b.dataset.editarNivel)];
+      if (!ef) return;
+      const raw = window.prompt(`Nivel (1-100) para ${ef.nombre}:`, String(ef.nivelJuego));
+      if (raw === null || Number.isNaN(Number(raw))) return;
+      ef.nivelJuego = Math.max(1, Math.min(100, Math.round(Number(raw))));
+      if (ef.esFE && !ef.excepcionFE && !validarFuerzasEspeciales(ef.rango, ef.nivelJuego, false).ok) {
+        ef.esFE = false;
+      }
+      sincronizarVacanteFE(ef);
+      registrarAuditoria("NIVEL", `${ef.nombre} → Nv. ${ef.nivelJuego}.`);
+      guardarEstado();
+      renderizarTodo();
+    });
+  });
+
+  cont.querySelectorAll("[data-baja]").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (!puedeDarBajaLocal(estado.rangoSesionPrueba)) return;
+      desarmarBaja();
+      indiceBajaArmado = Number(b.dataset.baja);
+      renderizarPersonal();
+      timerBajaArmado = setTimeout(() => {
+        desarmarBaja();
+        renderizarPersonal();
+      }, 5000);
+    });
+  });
+
+  cont.querySelectorAll("[data-cancelar-baja]").forEach((b) => {
+    b.addEventListener("click", () => {
+      desarmarBaja();
+      renderizarPersonal();
+    });
+  });
+
+  cont.querySelectorAll("[data-confirmar-baja]").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (!puedeDarBajaLocal(estado.rangoSesionPrueba)) return;
+      const idx = Number(b.dataset.confirmarBaja);
+      const ef = estado.personal[idx];
+      if (!ef) return;
+      const tipoBaja = window.prompt("Tipo de baja (voluntaria / expulsion):", "voluntaria") || "voluntaria";
+      desarmarBaja();
+      estado.personal.splice(idx, 1);
+      registrarAuditoria("BAJA", `${tipoBaja.toUpperCase()}: ${ef.nombre} (${ef.rango}).`);
+      guardarEstado();
+      renderizarTodo();
+    });
+  });
+}
+
+function renderizarCursos() {
+  const cont = document.getElementById("lista-cursos");
+  if (cont) {
+    cont.innerHTML = estado.cursos
+      .map(
+        (c, i) => `
+          <article class="item-card ${c.categoria === "Fuerzas Especiales" ? "item-card-fe" : ""}">
+            <div class="item-header">
+              <strong>${c.titulo}</strong>
+              <div class="item-acciones">
+                <span class="${c.categoria === "Fuerzas Especiales" ? "badge-curso-fe" : "badge-pendiente"}">${c.categoria}</span>
+                <span class="badge-ok">+${c.bono} mérito</span>
+                <button type="button" class="btn-editar" data-curso-editar="${i}">Editar</button>
+                <button type="button" class="btn-borrar" data-curso-borrar="${i}">Borrar</button>
+              </div>
+            </div>
+            <p class="subtexto">${c.nivel}</p>
+          </article>
+        `
+      )
+      .join("");
+
+    cont.querySelectorAll("[data-curso-editar]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const c = estado.cursos[Number(b.dataset.cursoEditar)];
+        if (!c) return;
+        const raw = window.prompt(`Mérito para "${c.titulo}":`, String(c.bono));
+        if (raw === null) return;
+        c.bono = Math.max(1, Math.min(500, Math.round(Number(raw) || c.bono)));
+        guardarEstado();
+        renderizarTodo();
+      });
+    });
+
+    cont.querySelectorAll("[data-curso-borrar]").forEach((b) => {
+      b.addEventListener("click", () => {
+        estado.cursos.splice(Number(b.dataset.cursoBorrar), 1);
+        guardarEstado();
+        renderizarTodo();
+      });
+    });
+  }
+
+  const selEf = document.getElementById("acreditar-efectivo");
+  const selCu = document.getElementById("acreditar-curso");
+  if (selEf) selEf.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+  if (selCu) selCu.innerHTML = estado.cursos.map((c, i) => `<option value="${i}">${c.titulo} (+${c.bono})</option>`).join("");
+}
+
+function renderizarProgresion() {
+  const selEf = document.getElementById("prog-efectivo");
+  const resumen = document.getElementById("resumen-progreso");
+  const selPupilo = document.getElementById("ascenso-pupilo");
+  const candado = document.getElementById("estado-candado-ascenso");
+  const btnAsc = document.getElementById("btn-ascender");
+  const excChk = document.getElementById("ascenso-excepcion");
+  if (!selEf || !resumen || !selPupilo || !candado || !btnAsc) return;
+
+  const prev = selEf.value;
+  selEf.innerHTML = estado.personal
+    .map((e, i) => `<option value="${i}">${e.nombre} · ${e.rango} · Nv. ${e.nivelJuego}</option>`)
+    .join("");
+  if (prev && estado.personal[Number(prev)]) selEf.value = prev;
+
+  const ef = estado.personal[Number(selEf.value) || 0];
+  if (!ef) return;
+  const techo = techoMeritoParaRango(ef.rango);
+  const pct = Math.min(100, Math.round((ef.merito / techo) * 100));
+
+  resumen.innerHTML = `
+    <div class="barra-progreso-header">
+      <span><strong>${ef.nombre}</strong> · ${ef.rango} · Entrenos: ${ef.entrenamientosRealizados} · Hoy: ${ef.entrenosHoy}/${MAX_ENTRENAMIENTOS_DIA}</span>
+      <strong>${ef.merito} / ${techo} mérito (${pct}%)</strong>
+    </div>
+    <div class="barra-progreso-track"><div class="barra-progreso-fill" style="width:${pct}%;"></div></div>
+  `;
+
+  selPupilo.innerHTML =
+    `<option value="">Sin pupilo asignado</option>` +
+    estado.personal
+      .filter((p) => p.id !== ef.id)
+      .map((p) => `<option value="${p.id}">${p.nombre} (${p.rango})</option>`)
+      .join("");
+  selPupilo.value = ef.pupiloId || "";
+
+  const selRec = document.getElementById("prog-recomendacion");
+  const inpRec = document.getElementById("prog-instructor-nombre");
+  if (selRec) selRec.value = ef.recomendacion || "Sin recomendar";
+  if (inpRec) inpRec.value = ef.instructorRec || "";
+
+  const evalAsc = evaluarAscenso(ef, excChk ? excChk.checked : false);
+  if (!evalAsc.siguiente) {
+    candado.innerHTML = `<p class="subtexto">Rango máximo.</p>`;
+    btnAsc.disabled = true;
+  } else if (evalAsc.puede) {
+    candado.innerHTML = `<span class="badge-ok">Habilitado para ${evalAsc.siguiente.nombre}</span>`;
+    btnAsc.disabled = false;
+  } else {
+    candado.innerHTML = `<p class="aviso-error">Bloqueado: ${evalAsc.bloqueos.join(" ")}</p>`;
+    btnAsc.disabled = true;
+  }
+
+  const escalaEl = document.getElementById("lista-escala");
+  if (escalaEl) {
+    escalaEl.innerHTML = estado.escalaRangos
+      .map(
+        (r, i) => `
+          <div class="escala-row">
+            <div>
+              <strong>${i + 1}. ${r.nombre}</strong>
+              <p class="subtexto">${r.funcion} · ${r.responsabilidades.join(" ")}</p>
+            </div>
+            <span class="escala-nota">${r.nota}</span>
+          </div>
+        `
+      )
+      .join("");
+  }
+}
+
+function renderizarFilasDocencia() {
+  const cont = document.getElementById("doc-participantes-lista");
+  const contador = document.getElementById("doc-contador-filas");
+  const btnAdd = document.getElementById("btn-agregar-participante");
+  if (!cont) return;
+  if (contador) contador.textContent = String(filasDocencia.length);
+  if (btnAdd) btnAdd.disabled = filasDocencia.length >= MAX_PARTICIPANTES_SALA;
+
+  cont.innerHTML = filasDocencia
+    .map((fila, i) => {
+      const f = fila.filtro.trim().toLowerCase();
+      const candidatos = estado.personal.filter(
+        (p) => !f || p.nombre.toLowerCase().includes(f) || (p.nickJuego || "").toLowerCase().includes(f)
+      );
+      const opts = candidatos.length ? candidatos : estado.personal;
+      const selectedId = fila.efectivoId || (opts[0] ? opts[0].id : "");
+      return `
+        <div class="participante-fila">
+          <div class="participante-top">
+            <input type="search" placeholder="Buscar efectivo #${i + 1}..." value="${fila.filtro}" data-doc-filtro="${i}">
+            ${filasDocencia.length > 1 ? `<button type="button" class="btn-borrar" data-doc-quitar="${i}">✕</button>` : ""}
+          </div>
+          <select data-doc-select="${i}">
+            ${opts.map((p) => `<option value="${p.id}" ${p.id === selectedId ? "selected" : ""}>${p.nombre} (${p.rango})</option>`).join("")}
+          </select>
+          <div class="participante-tildes">
+            <label class="check-item"><input type="checkbox" data-doc-chk="${i}:asis" ${fila.asis ? "checked" : ""}> Asis</label>
+            <label class="check-item"><input type="checkbox" data-doc-chk="${i}:cond" ${fila.cond ? "checked" : ""}> Cond</label>
+            <label class="check-item"><input type="checkbox" data-doc-chk="${i}:ejec" ${fila.ejec ? "checked" : ""}> Ejec</label>
+            <label class="check-item"><input type="checkbox" data-doc-chk="${i}:fe" ${fila.fe ? "checked" : ""}> FE</label>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  cont.querySelectorAll("[data-doc-filtro]").forEach((inp) => {
+    inp.addEventListener("input", (e) => {
+      filasDocencia[Number(e.currentTarget.dataset.docFiltro)].filtro = e.currentTarget.value;
+      renderizarFilasDocencia();
+    });
+  });
+  cont.querySelectorAll("[data-doc-select]").forEach((sel) => {
+    sel.addEventListener("change", (e) => {
+      filasDocencia[Number(e.currentTarget.dataset.docSelect)].efectivoId = e.currentTarget.value;
+    });
+  });
+  cont.querySelectorAll("[data-doc-chk]").forEach((chk) => {
+    chk.addEventListener("change", (e) => {
+      const [idx, campo] = e.currentTarget.dataset.docChk.split(":");
+      filasDocencia[Number(idx)][campo] = e.currentTarget.checked;
+    });
+  });
+  cont.querySelectorAll("[data-doc-quitar]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      filasDocencia.splice(Number(btn.dataset.docQuitar), 1);
+      renderizarFilasDocencia();
+    });
+  });
+}
+
+function renderizarDocencia() {
+  const selDoc = document.getElementById("doc-instructor");
+  const cont = document.getElementById("lista-docencia");
+  if (selDoc) {
+    selDoc.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+  }
+  renderizarFilasDocencia();
+  if (!cont) return;
+
+  const puedeRevisar = puedeRevisarDocencia(estado.rangoSesionPrueba);
+  cont.innerHTML = estado.docencia.length
+    ? estado.docencia
+        .map(
+          (d, i) => `
+            <article class="item-card ${d.estado === "pendiente" ? "aviso-vacante" : ""}">
+              <div class="item-header">
+                <strong>${d.instructorNombre} — ${d.tema}</strong>
+                <span class="${d.estado === "aprobada" ? "badge-ok" : "badge-pendiente"}">
+                  ${d.estado === "aprobada" ? `Aprobada (${d.meritoAprobado})` : `Pendiente (sug. ${d.meritoSugerido})`}
+                </span>
+              </div>
+              <p class="subtexto">Participantes: ${d.participantes.length} · Acta: ${d.acta || "s/n"} · ${d.fecha}</p>
+              ${
+                d.estado === "pendiente" && puedeRevisar
+                  ? `<div class="item-acciones"><button type="button" class="btn-dorado" data-doc-aprobar="${i}">Revisar y aprobar</button></div>`
+                  : d.revisadoPor
+                    ? `<p class="subtexto">Revisado por: ${d.revisadoPor}</p>`
+                    : ""
+              }
+            </article>
+          `
+        )
+        .join("")
+    : `<p class="subtexto">Sin informes todavía.</p>`;
+
+  cont.querySelectorAll("[data-doc-aprobar]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!puedeRevisarDocencia(estado.rangoSesionPrueba)) return;
+      const doc = estado.docencia[Number(btn.dataset.docAprobar)];
+      if (!doc || doc.estado === "aprobada") return;
+      const raw = window.prompt(`Mérito a aprobar (máx. ${MAX_MERITO_DOCENCIA_APROBADA}):`, String(doc.meritoSugerido));
+      if (raw === null) return;
+      const aprobado = Math.max(0, Math.min(MAX_MERITO_DOCENCIA_APROBADA, Math.round(Number(raw) || 0)));
+      doc.estado = "aprobada";
+      doc.meritoAprobado = aprobado;
+      doc.revisadoPor = estado.rangoSesionPrueba;
+
+      const inst = estado.personal.find((p) => p.nombre === doc.instructorNombre);
+      if (inst) {
+        inst.merito += aprobado;
+        inst.historial.unshift({ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Docencia "${doc.tema}": +${aprobado}` });
+      }
+      doc.participantes.forEach((part) => {
+        const ef = estado.personal.find((p) => p.id === part.efectivoId) || estado.personal.find((p) => p.nombre === part.nombre);
+        if (!ef) return;
+        normalizarContadoresDiarios(ef);
+        if (ef.entrenosHoy >= MAX_ENTRENAMIENTOS_DIA) return;
+        const pts = (part.asis ? 5 : 0) + (part.cond ? 5 : 0) + (part.ejec ? 10 : 0) + (part.fe && ef.esFE ? 15 : 0);
+        ef.entrenosHoy += 1;
+        ef.entrenamientosRealizados += 1;
+        ef.merito += pts;
+        ef.historial.unshift({ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Informe "${doc.tema}": +${pts}` });
+      });
+
+      registrarAuditoria("DOCENCIA_APROBADA", `${doc.instructorNombre} +${aprobado} (${doc.tema}).`);
+      guardarEstado();
+      renderizarTodo();
+    });
+  });
+}
+
+function renderizarLicencias() {
+  const sel = document.getElementById("lic-efectivo");
+  const cont = document.getElementById("lista-licencias");
+  if (sel) sel.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+  if (!cont) return;
+
+  const ahora = Date.now();
+  const filas = [];
+  estado.personal.forEach((ef, efIdx) =>
+    ef.licencias.forEach((lic, licIdx) => filas.push({ efIdx, licIdx, ef, lic }))
+  );
+
+  cont.innerHTML = filas.length
+    ? filas
+        .map(
+          ({ efIdx, licIdx, ef, lic }) => `
+            <article class="item-card ${lic.activa ? "aviso-vacante" : ""}">
+              <div class="item-header">
+                <strong>${ef.nombre} — ${lic.motivo}</strong>
+                <span class="${lic.activa ? "badge-pendiente" : "badge-ok"}">${lic.activa ? formatearRestante(lic.venceEn - ahora) : "Finalizada"}</span>
+              </div>
+              <p class="subtexto">Acta: ${lic.acta || "s/n"} · Renovaciones: ${lic.renovaciones}</p>
+              <div class="item-acciones">
+                <button type="button" class="btn-editar" data-renovar-lic="${efIdx}:${licIdx}">Renovar días</button>
+              </div>
+            </article>
+          `
+        )
+        .join("")
+    : `<p class="subtexto">Sin licencias registradas.</p>`;
+
+  cont.querySelectorAll("[data-renovar-lic]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const [efIdx, licIdx] = btn.dataset.renovarLic.split(":").map(Number);
+      const ef = estado.personal[efIdx];
+      const lic = ef && ef.licencias[licIdx];
+      if (!ef || !lic) return;
+      const raw = window.prompt(`Días adicionales para ${ef.nombre}:`, "7");
+      if (raw === null) return;
+      const dias = Math.max(1, Math.min(90, Math.round(Number(raw) || 7)));
+      lic.venceEn = Math.max(Date.now(), lic.venceEn) + dias * MS_DIA;
+      lic.activa = true;
+      lic.renovaciones += 1;
+      ef.estado = `Licencia (${lic.motivo})`;
+      registrarAuditoria("LICENCIA_RENOVADA", `${ef.nombre} +${dias}d.`);
+      guardarEstado();
+      renderizarTodo();
+    });
+  });
+}
+
+function renderizarLegajo() {
+  const sel = document.getElementById("legajo-efectivo");
+  const cont = document.getElementById("contenido-legajo");
+  if (!sel || !cont) return;
+
+  const prev = sel.value;
+  sel.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+  if (prev && estado.personal[Number(prev)]) sel.value = prev;
+
+  const ef = estado.personal[Number(sel.value) || 0];
+  if (!ef) return;
+  const noLeidas = ef.notificaciones.filter((n) => !n.leida).length;
+  const tabBandeja = document.getElementById("tab-bandeja");
+  if (tabBandeja) tabBandeja.textContent = `Bandeja (${noLeidas})`;
+
+  document.querySelectorAll(".subtab-btn").forEach((b) => {
+    b.classList.toggle("activo", b.dataset.vistaLegajo === estado.vistaLegajo);
+  });
+
+  const infoRango = obtenerInfoRango(ef.rango);
+  const respHtml = infoRango.responsabilidades.map((item) => `<span class="perfil-curso-chip">${item}</span>`).join("");
+
+  if (estado.vistaLegajo === "publico") {
+    const cursosHtml = ef.cursosAprobados.length
+      ? ef.cursosAprobados.map((c) => `<span class="perfil-curso-chip">${c}</span>`).join("")
+      : `<span class="perfil-registro-meta">Sin cursos acreditados todavía.</span>`;
+    cont.innerHTML = `
+      <article class="perfil-ficha ${ef.esFE ? "perfil-ficha-fe" : ""}">
+        <div class="perfil-cabecera">
+          <h3 class="perfil-nombre">${ef.nombre}</h3>
+          <p class="perfil-sub">${ef.rango} · ${infoRango.funcion}</p>
+          <div class="perfil-badges">
+            ${ef.esFE ? `<span class="badge-fe">Fuerzas Especiales</span>` : ""}
+            <span class="badge-ok">${ef.rango}</span>
+            <span class="badge-pendiente">${ef.cargo}</span>
+          </div>
+        </div>
+        <div class="perfil-grilla">
+          <div class="perfil-dato"><span class="perfil-dato-label">Estado operativo</span><span class="perfil-dato-valor">${ef.estado}</span></div>
+          <div class="perfil-dato"><span class="perfil-dato-label">Cargo</span><span class="perfil-dato-valor">${ef.cargo}</span></div>
+          <div class="perfil-dato"><span class="perfil-dato-label">Nick Harekat 2</span><span class="perfil-dato-valor">${ef.nickJuego || "Sin asignar"}</span></div>
+          <div class="perfil-dato"><span class="perfil-dato-label">Discord</span><span class="perfil-dato-valor">${ef.discordTag || "Sin vincular"}</span></div>
+        </div>
+        <div class="perfil-cursos-box"><span class="perfil-dato-label">Responsabilidades</span><p class="perfil-registro-meta">${infoRango.autoridad}</p><div class="perfil-cursos-lista">${respHtml}</div></div>
+        <div class="perfil-cursos-box"><span class="perfil-dato-label">Cursos aprobados</span><div class="perfil-cursos-lista">${cursosHtml}</div></div>
+      </article>
+    `;
+  } else if (estado.vistaLegajo === "privado") {
+    const pupilo = estado.personal.find((p) => p.id === ef.pupiloId);
+    const techo = techoMeritoParaRango(ef.rango);
+    const pct = Math.min(100, Math.round((ef.merito / techo) * 100));
+    const histHtml = ef.historial.length
+      ? ef.historial.map((h) => `<div class="perfil-registro-card"><span class="perfil-registro-texto">${h.detalle}</span><span class="perfil-registro-meta">${h.fecha}</span></div>`).join("")
+      : `<div class="perfil-registro-card"><span class="perfil-registro-meta">Sin movimientos.</span></div>`;
+    cont.innerHTML = `
+      <article class="perfil-ficha ${ef.esFE ? "perfil-ficha-fe" : ""}">
+        <div class="perfil-cabecera">
+          <h3 class="perfil-nombre">${ef.nombre} — Mérito</h3>
+          <p class="perfil-sub">${ef.rango} · Techo: ${techo} (${pct}%)</p>
+          <div class="perfil-badges"><span class="badge-ok">Acumulado: ${ef.merito} pts</span></div>
+        </div>
+        <div class="perfil-grilla">
+          <div class="perfil-dato"><span class="perfil-dato-label">Mérito</span><span class="perfil-dato-valor">${ef.merito} / ${techo}</span></div>
+          <div class="perfil-dato"><span class="perfil-dato-label">Nivel</span><span class="perfil-dato-valor">Nv. ${ef.nivelJuego}</span></div>
+          <div class="perfil-dato"><span class="perfil-dato-label">Entrenos</span><span class="perfil-dato-valor">${ef.entrenamientosRealizados}</span></div>
+          <div class="perfil-dato"><span class="perfil-dato-label">Pupilo</span><span class="perfil-dato-valor">${pupilo ? pupilo.nombre : "Ninguno"}</span></div>
+        </div>
+        <div class="perfil-cursos-box"><span class="perfil-dato-label">Historial</span><div class="perfil-lista-grande">${histHtml}</div></div>
+      </article>
+    `;
+  } else if (estado.vistaLegajo === "sanciones") {
+    const ahora = Date.now();
+    const listaHtml = ef.sanciones.length
+      ? ef.sanciones
+          .map(
+            (s) => `
+              <div class="perfil-registro-card">
+                <div class="item-header"><span class="badge-sancion">${s.tipo}</span><span class="perfil-registro-meta">${s.fecha} · Acta: ${s.acta || "s/n"}</span></div>
+                <p class="perfil-registro-texto">${s.motivo}</p>
+                <p class="perfil-registro-meta">-${s.descuentoMerito} mérito · ${s.emisor}${s.venceEn ? ` · ${formatearRestante(s.venceEn - ahora)}` : ""}</p>
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="perfil-registro-card"><span class="perfil-registro-meta">Sin sanciones.</span></div>`;
+    cont.innerHTML = `<article class="perfil-ficha perfil-ficha-sancion"><div class="perfil-cabecera"><h3 class="perfil-nombre">${ef.nombre} — Sanciones</h3></div><div class="perfil-lista-grande">${listaHtml}</div></article>`;
+  } else {
+    const avisosHtml = ef.notificaciones.length
+      ? ef.notificaciones
+          .map(
+            (n, i) => `
+              <div class="perfil-registro-card ${n.tipo === "vacante_fe" ? "aviso-vacante" : ""}">
+                <div class="item-header"><strong class="perfil-registro-texto">${n.titulo}</strong><span class="${n.leida ? "badge-ok" : "badge-pendiente"}">${n.leida ? "Leída" : "Nueva"}</span></div>
+                <p class="perfil-registro-texto">${n.mensaje}</p>
+                <div class="item-acciones">
+                  <button type="button" class="btn-editar" data-notif-leer="${i}">Marcar leída</button>
+                  ${n.tipo === "vacante_fe" && n.estadoPostulacion === "pendiente" ? `<button type="button" class="btn-dorado" data-notif-aceptar-fe="${i}">Ingresar a FE</button>` : ""}
+                </div>
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="perfil-registro-card"><span class="perfil-registro-meta">Sin avisos.</span></div>`;
+    cont.innerHTML = `<article class="perfil-ficha ${ef.esFE ? "perfil-ficha-fe" : ""}"><div class="perfil-cabecera"><h3 class="perfil-nombre">${ef.nombre} — Bandeja</h3></div><div class="perfil-lista-grande">${avisosHtml}</div></article>`;
+    cont.querySelectorAll("[data-notif-leer]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ef.notificaciones[Number(btn.dataset.notifLeer)].leida = true;
+        guardarEstado();
+        renderizarTodo();
+      });
+    });
+    cont.querySelectorAll("[data-notif-aceptar-fe]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const n = ef.notificaciones[Number(btn.dataset.notifAceptarFe)];
+        if (!n) return;
+        ef.esFE = true;
+        n.leida = true;
+        n.estadoPostulacion = "aceptada";
+        registrarAuditoria("FE_ALTA", `${ef.nombre} aceptó FE.`);
+        guardarEstado();
+        renderizarTodo();
+      });
+    });
+  }
+}
+
+function renderizarReglamentoAyuda() {
+  const cont = document.getElementById("lista-reglamento-rangos");
+  if (!cont) return;
+  cont.innerHTML = estado.escalaRangos
+    .map(
+      (r, i) => `
+        <article class="item-card">
+          <div class="item-header"><strong>${i + 1}. ${r.nombre}</strong><span class="badge-ok">${r.funcion}</span></div>
+          <p class="subtexto">${r.autoridad}</p>
+          <ul class="datos-rapidos">${r.responsabilidades.map((item) => `<li>• ${item}</li>`).join("")}</ul>
+        </article>
+      `
+    )
+    .join("");
+}
+
+function renderizarAdministracion() {
+  const selSesion = document.getElementById("sesion-rango-prueba");
+  const selRangoNivel = document.getElementById("admin-rango-nivel");
+  const inpNivelMin = document.getElementById("admin-nivel-min");
+  const auditoriaFe = document.getElementById("auditoria-fe");
+  const listaAud = document.getElementById("lista-auditoria");
+
+  if (selSesion) {
+    selSesion.innerHTML = estado.escalaRangos.map((r) => `<option value="${r.nombre}">${r.nombre}</option>`).join("");
+    selSesion.value = estado.rangoSesionPrueba;
+  }
+  if (selRangoNivel) {
+    const prev = selRangoNivel.value;
+    selRangoNivel.innerHTML = estado.escalaRangos
+      .map((r) => `<option value="${r.nombre}">${r.nombre} (${r.nivelMin ?? "Libre"})</option>`)
+      .join("");
+    if (prev && indiceRango(prev) !== -1) selRangoNivel.value = prev;
+    const actual = estado.escalaRangos[indiceRango(selRangoNivel.value)];
+    if (inpNivelMin && actual) inpNivelMin.value = actual.nivelMin === null ? "" : String(actual.nivelMin);
+  }
+  if (auditoriaFe) {
+    const titulares = estado.personal.filter((p) => p.esFE);
+    const elegibles = estado.personal.filter((p) => !p.esFE && RANGOS_FE_MIN.has(p.rango) && p.nivelJuego >= 40);
+    auditoriaFe.innerHTML = `
+      <article class="item-card item-card-fe"><strong>Titulares FE (${titulares.length})</strong><p class="subtexto">${titulares.map((t) => t.nombre).join(", ") || "Ninguno"}</p></article>
+      <article class="item-card aviso-vacante"><strong>Elegibles FE (${elegibles.length})</strong><p class="subtexto">${elegibles.map((e) => e.nombre).join(", ") || "Ninguno"}</p></article>
+    `;
+  }
+  if (listaAud) {
+    listaAud.innerHTML = estado.auditoria.length
+      ? estado.auditoria
+          .slice(0, 30)
+          .map(
+            (l) => `
+              <article class="item-card">
+                <div class="item-header"><strong>${l.accion}</strong><span class="subtexto">${l.fecha}</span></div>
+                <p>${l.detalle}</p>
+                <p class="subtexto">Por: ${l.actor}</p>
+              </article>
+            `
+          )
+          .join("")
+      : `<p class="subtexto">Sin movimientos auditados.</p>`;
+  }
+}
+
+// Eventos
+document.getElementById("buscar-personal")?.addEventListener("input", renderizarPersonal);
+document.getElementById("filtro-fe")?.addEventListener("change", renderizarPersonal);
+
+const formPersonal = document.getElementById("form-personal");
+formPersonal?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const nombre = document.getElementById("personal-nombre").value.trim();
+  const discordTag = document.getElementById("personal-discord").value.trim();
+  const aviso = document.getElementById("aviso-personal");
+  if (!nombre) return;
+
+  const nombreClave = normalizarClave(nombre);
+  const discordClave = normalizarClave(discordTag);
+  if (estado.personal.some((p) => normalizarClave(p.nombre) === nombreClave)) {
+    if (aviso) aviso.textContent = `Ya existe un efectivo registrado como "${nombre}".`;
+    return;
+  }
+  if (discordClave && estado.personal.some((p) => p.discordTag && normalizarClave(p.discordTag) === discordClave)) {
+    if (aviso) aviso.textContent = `Ese vínculo de Discord ("${discordTag}") ya está asignado a otro efectivo.`;
+    return;
+  }
+
+  const nickJuego = document.getElementById("personal-nick").value.trim();
+  const nivelJuego = Math.max(1, Math.min(100, Number(document.getElementById("personal-nivel").value) || 1));
+  const merito = Math.max(0, Math.round(Number(document.getElementById("personal-merito").value) || 0));
+  const cargo = document.getElementById("personal-cargo").value;
+  const rango = document.getElementById("personal-rango").value;
+  const estadoTxt = document.getElementById("personal-estado").value.trim() || "Activo";
+  const quiereFE = document.getElementById("personal-fe").checked;
+  const excFE = document.getElementById("personal-excepcion-fe").checked;
+
+  let esFE = false;
+  if (quiereFE) {
+    const val = validarFuerzasEspeciales(rango, nivelJuego, excFE);
+    if (!val.ok) {
+      if (aviso) aviso.textContent = `No entra a FE: ${val.motivo}.`;
+      return;
+    }
+    esFE = true;
+  }
+  if (aviso) aviso.textContent = "";
+
+  const nuevo = {
+    id: `p-${Date.now()}`,
+    nombre,
+    nickJuego,
+    discordTag,
+    nivelJuego,
+    cargo,
+    rango,
+    division: "General",
+    estado: estadoTxt,
+    esFE,
+    excepcionFE: excFE,
+    merito,
+    entrenamientosRealizados: excFE ? 1 : 0,
+    altaEn: Date.now(),
+    claveDiaEntreno: claveHoy(),
+    entrenosHoy: 0,
+    claveDiaCurso: claveHoy(),
+    cursosHoy: 0,
+    pupiloId: "",
+    recomendacion: "Sin recomendar",
+    instructorRec: "",
+    cursosAprobados: [],
+    historial: merito ? [{ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Alta con ${merito} mérito.` }] : [],
+    sanciones: [],
+    licencias: [],
+    notificaciones: []
+  };
+  sincronizarVacanteFE(nuevo);
+  estado.personal.unshift(nuevo);
+  registrarAuditoria("ALTA", `${nombre} (${rango}) dado de alta.`);
+  guardarEstado();
+  renderizarTodo();
+  formPersonal.reset();
+});
+
+const formCurso = document.getElementById("form-curso");
+formCurso?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const titulo = document.getElementById("curso-titulo").value.trim();
+  const nivel = document.getElementById("curso-nivel").value.trim();
+  const categoria = document.getElementById("curso-categoria").value === "Fuerzas Especiales" ? "Fuerzas Especiales" : "General";
+  const bono = Math.max(1, Math.min(500, Math.round(Number(document.getElementById("curso-bono").value) || 35)));
+  if (!titulo || !nivel) return;
+  estado.cursos.unshift({ titulo, nivel, categoria, bono });
+  registrarAuditoria("CURSO", `Creado "${titulo}" (+${bono}).`);
+  guardarEstado();
+  renderizarTodo();
+  formCurso.reset();
+});
+
+const formAcreditar = document.getElementById("form-acreditar-curso");
+formAcreditar?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const ef = estado.personal[Number(document.getElementById("acreditar-efectivo").value)];
+  const cu = estado.cursos[Number(document.getElementById("acreditar-curso").value)];
+  if (!ef || !cu) return;
+  normalizarContadoresDiarios(ef);
+  if (ef.cursosHoy >= MAX_CURSOS_DIA) {
+    window.alert(`Límite diario de ${MAX_CURSOS_DIA} curso alcanzado.`);
+    return;
+  }
+  ef.cursosHoy += 1;
+  ef.merito += cu.bono;
+  ef.cursosAprobados.push(`${cu.titulo} (${cu.categoria})`);
+  ef.historial.unshift({ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Curso ${cu.titulo} (+${cu.bono})` });
+  registrarAuditoria("CURSO_APROBADO", `${ef.nombre} +${cu.bono}.`);
+  guardarEstado();
+  renderizarTodo();
+});
+
+document.getElementById("prog-efectivo")?.addEventListener("change", renderizarProgresion);
+document.getElementById("ascenso-excepcion")?.addEventListener("change", renderizarProgresion);
+document.getElementById("ascenso-pupilo")?.addEventListener("change", (e) => {
+  const ef = estado.personal[Number(document.getElementById("prog-efectivo").value)];
+  if (!ef) return;
+  ef.pupiloId = e.currentTarget.value;
+  guardarEstado();
+  renderizarProgresion();
+});
+document.getElementById("btn-guardar-rec")?.addEventListener("click", () => {
+  const ef = estado.personal[Number(document.getElementById("prog-efectivo").value)];
+  if (!ef) return;
+  ef.recomendacion = document.getElementById("prog-recomendacion").value;
+  ef.instructorRec = document.getElementById("prog-instructor-nombre").value.trim();
+  registrarAuditoria("RECOMENDACION", `${ef.nombre}: ${ef.recomendacion}.`);
+  guardarEstado();
+  renderizarProgresion();
+});
+document.getElementById("btn-ascender")?.addEventListener("click", () => {
+  const ef = estado.personal[Number(document.getElementById("prog-efectivo").value)];
+  const exc = document.getElementById("ascenso-excepcion").checked;
+  if (!ef) return;
+  const evalAsc = evaluarAscenso(ef, exc);
+  if (!evalAsc.puede || !evalAsc.siguiente) return;
+  const ant = ef.rango;
+  ef.rango = evalAsc.siguiente.nombre;
+  ef.recomendacion = "Sin recomendar";
+  ef.notificaciones.unshift({
+    id: `notif-${Date.now()}`,
+    tipo: "ascenso",
+    titulo: `Ascenso: ${ef.rango}`,
+    mensaje: `Subiste de ${ant} a ${ef.rango}.`,
+    fecha: new Date().toLocaleDateString("es-AR"),
+    leida: false,
+    estadoPostulacion: "aceptada"
+  });
+  sincronizarVacanteFE(ef);
+  registrarAuditoria("ASCENSO", `${ef.nombre}: ${ant} → ${ef.rango}.`);
+  guardarEstado();
+  renderizarTodo();
+});
+
+document.getElementById("btn-agregar-participante")?.addEventListener("click", () => {
+  if (filasDocencia.length >= MAX_PARTICIPANTES_SALA) return;
+  filasDocencia.push({ filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false });
+  renderizarFilasDocencia();
+});
+
+const formDocencia = document.getElementById("form-docencia");
+formDocencia?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const inst = estado.personal[Number(document.getElementById("doc-instructor").value)];
+  const tema = document.getElementById("doc-tema").value.trim();
+  const acta = document.getElementById("doc-acta").value.trim();
+  if (!inst || !tema) return;
+  const selects = document.getElementById("doc-participantes-lista")?.querySelectorAll("[data-doc-select]") || [];
+  const participantes = filasDocencia.map((fila, i) => {
+    const ef = estado.personal.find((p) => p.id === (selects[i]?.value || fila.efectivoId)) || estado.personal[0];
+    return {
+      efectivoId: ef ? ef.id : "",
+      nombre: ef ? ef.nombre : "Sin asignar",
+      asis: fila.asis,
+      cond: fila.cond,
+      ejec: fila.ejec,
+      fe: fila.fe
+    };
+  });
+  estado.docencia.unshift({
+    id: `doc-${Date.now()}`,
+    instructorNombre: inst.nombre,
+    tema,
+    acta,
+    fecha: new Date().toLocaleDateString("es-AR"),
+    estado: "pendiente",
+    participantes,
+    meritoSugerido: Math.min(MAX_MERITO_DOCENCIA_APROBADA, 30 + Math.min(20, participantes.length * 2)),
+    meritoAprobado: null,
+    revisadoPor: null
+  });
+  registrarAuditoria("DOCENCIA_CARGADA", `${inst.nombre} cargó "${tema}".`);
+  filasDocencia = [{ filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false }];
+  guardarEstado();
+  renderizarTodo();
+  formDocencia.reset();
+});
+
+const formLicencia = document.getElementById("form-licencia");
+formLicencia?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const ef = estado.personal[Number(document.getElementById("lic-efectivo").value)];
+  const motivo = document.getElementById("lic-motivo").value;
+  const dias = Math.max(1, Math.min(90, Math.round(Number(document.getElementById("lic-dias").value) || 7)));
+  const acta = document.getElementById("lic-acta").value.trim();
+  if (!ef) return;
+  const ahora = Date.now();
+  ef.licencias.unshift({
+    id: `lic-${Date.now()}`,
+    motivo,
+    acta,
+    inicioEn: ahora,
+    venceEn: ahora + dias * MS_DIA,
+    renovaciones: 0,
+    activa: true
+  });
+  ef.estado = `Licencia (${motivo})`;
+  registrarAuditoria("LICENCIA_ALTA", `${ef.nombre} ${dias}d.`);
+  guardarEstado();
+  renderizarTodo();
+  formLicencia.reset();
+});
+
+document.querySelectorAll(".subtab-btn").forEach((b) => {
+  b.addEventListener("click", () => {
+    const vista = b.dataset.vistaLegajo;
+    if (["publico", "privado", "sanciones", "bandeja"].includes(vista)) {
+      estado.vistaLegajo = vista;
+      guardarEstado();
+      renderizarLegajo();
+    }
+  });
+});
+document.getElementById("legajo-efectivo")?.addEventListener("change", renderizarLegajo);
+
+const formSancion = document.getElementById("form-sancion");
+formSancion?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!tienePermisoMandoLocal(estado.rangoSesionPrueba)) {
+    window.alert("Solo Teniente o superior.");
+    return;
+  }
+  const ef = estado.personal[Number(document.getElementById("legajo-efectivo").value)];
+  if (!ef) return;
+  const tipo = document.getElementById("sancion-tipo").value;
+  const descuento = Math.max(0, Math.round(Number(document.getElementById("sancion-merito").value) || 0));
+  const dias = Math.max(0, Math.min(90, Math.round(Number(document.getElementById("sancion-dias").value) || 0)));
+  const acta = document.getElementById("sancion-acta").value.trim();
+  const motivo = document.getElementById("sancion-motivo").value.trim();
+  const emisor = document.getElementById("sancion-emisor").value.trim() || "Mando";
+  if (!motivo) return;
+  if (tipo === "Expulsión" && !puedeDarBajaLocal(estado.rangoSesionPrueba)) {
+    window.alert("Solo Comandante y General.");
+    return;
+  }
+  const ahora = Date.now();
+  const venceEn = tipo === "Suspensión" && dias > 0 ? ahora + dias * MS_DIA : null;
+  ef.merito = Math.max(0, ef.merito - descuento);
+  if (venceEn) ef.estado = `Suspendido (${dias}d)`;
+  if (tipo === "Expulsión") ef.estado = "Expulsado";
+  ef.sanciones.unshift({
+    id: `san-${Date.now()}`,
+    tipo,
+    motivo,
+    acta,
+    emisor,
+    fecha: new Date().toLocaleDateString("es-AR"),
+    descuentoMerito: descuento,
+    venceEn
+  });
+  ef.notificaciones.unshift({
+    id: `notif-${Date.now()}`,
+    tipo: "sancion",
+    titulo: `Sanción: ${tipo}`,
+    mensaje: `Acta ${acta || "s/n"} · ${motivo}`,
+    fecha: new Date().toLocaleDateString("es-AR"),
+    leida: false,
+    estadoPostulacion: "pendiente"
+  });
+  registrarAuditoria("SANCION", `${tipo} a ${ef.nombre} (-${descuento}).`);
+  estado.vistaLegajo = "sanciones";
+  guardarEstado();
+  renderizarTodo();
+  formSancion.reset();
+});
+
+document.getElementById("sesion-rango-prueba")?.addEventListener("change", (e) => {
+  estado.rangoSesionPrueba = e.currentTarget.value;
+  registrarAuditoria("SESION_PRUEBA", `Rango: ${estado.rangoSesionPrueba}.`);
+  guardarEstado();
+  activarSeccion(seccionActual);
+  renderizarTodo();
+});
+
+document.getElementById("btn-guardar-nivel-rango")?.addEventListener("click", () => {
+  const rango = document.getElementById("admin-rango-nivel").value;
+  const raw = document.getElementById("admin-nivel-min").value.trim();
+  const idx = indiceRango(rango);
+  if (idx === -1) return;
+  estado.escalaRangos[idx].nivelMin = raw === "" ? null : Math.max(1, Math.min(100, Math.round(Number(raw) || 1)));
+  registrarAuditoria("ESCALA", `${rango}: nivelMin = ${estado.escalaRangos[idx].nivelMin ?? "Libre"}.`);
+  guardarEstado();
+  renderizarTodo();
+});
+
+const areaJson = document.getElementById("json-backup-area");
+document.getElementById("btn-exportar-json")?.addEventListener("click", () => {
+  if (areaJson) areaJson.value = JSON.stringify(estado, null, 2);
+});
+document.getElementById("btn-importar-json")?.addEventListener("click", () => {
+  if (!areaJson) return;
+  try {
+    const parsed = JSON.parse(areaJson.value);
+    if (!Array.isArray(parsed.personal)) throw new Error("JSON inválido");
+    localStorage.setItem(CLAVE_ESTADO, JSON.stringify(parsed));
+    sincronizarSupabaseGuardar();
+    window.location.reload();
+  } catch {
+    window.alert("El JSON pegado no es válido.");
+  }
+});
+
+document.getElementById("btn-restablecer")?.addEventListener("click", () => {
+  desarmarBaja();
+  localStorage.removeItem(CLAVE_ESTADO);
+  Object.assign(estado, clonarEstadoInicial());
+  sincronizarSupabaseGuardar();
+  filasDocencia = [{ filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false }];
+  activarSeccion("inicio");
+  renderizarTodo();
+});
+
+function renderizarTodo() {
+  estado.personal.forEach((ef) => {
+    sincronizarCronometros(ef);
+    sincronizarVacanteFE(ef);
+  });
+  renderizarMenuDrawer(seccionActual);
+  renderizarInicio();
+  renderizarPersonal();
+  renderizarCursos();
+  renderizarProgresion();
+  renderizarDocencia();
+  renderizarLicencias();
+  renderizarLegajo();
+  renderizarReglamentoAyuda();
+  renderizarAdministracion();
+}
+
+renderizarTodo();
+cargarEstadoDesdeSupabase();

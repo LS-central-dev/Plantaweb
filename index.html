@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LS CENTRAL — Legión Sombra</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <button type="button" id="btn-menu-drawer" class="btn-menu" aria-label="Abrir menú" aria-expanded="false">☰</button>
+      <span class="brand-mark">LS</span>
+      <div class="brand-text">
+        <h1>LS CENTRAL</h1>
+        <p>Legión Sombra · Harekat 2 Online</p>
+      </div>
+    </div>
+    <div class="topbar-meta">
+      <span id="chip-rango-activo" class="badge-estado">General</span>
+      <span class="badge-version">v6.4</span>
+    </div>
+  </header>
+
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+
+  <aside id="menu-drawer" class="menu-drawer" aria-label="Menú por rango" aria-hidden="true">
+    <div class="drawer-header">
+      <div>
+        <strong id="drawer-usuario">johnn44</strong>
+        <p id="drawer-rango-sub" class="subtexto">Rango activo: General</p>
+      </div>
+      <button type="button" id="btn-cerrar-drawer" class="btn-cerrar" aria-label="Cerrar menú">✕</button>
+    </div>
+    <div id="drawer-grupos" class="drawer-grupos"></div>
+  </aside>
+
+  <main class="panel-inicio">
+    <section id="sec-inicio" class="seccion-panel activa">
+      <div class="tarjeta-perfil">
+        <h2>Bienvenido, johnn44</h2>
+        <p class="subtexto">Plana Mayor · Legión Sombra</p>
+        <div class="datos-rapidos">
+          <p><strong>Rango:</strong> General</p>
+          <p><strong>División:</strong> Plana Mayor</p>
+          <p><strong>Función:</strong> General en Jefe</p>
+        </div>
+      </div>
+
+      <div class="grid-metricas">
+        <div class="metrica-card">
+          <span class="metrica-valor" id="metrica-personal">4</span>
+          <span class="metrica-label">Efectivos</span>
+        </div>
+        <div class="metrica-card">
+          <span class="metrica-valor" id="metrica-fe">0</span>
+          <span class="metrica-label">Fuerzas Especiales</span>
+        </div>
+        <div class="metrica-card">
+          <span class="metrica-valor" id="metrica-vacantes">0</span>
+          <span class="metrica-label">Vacantes FE pendientes</span>
+        </div>
+        <div class="metrica-card">
+          <span class="metrica-valor" id="metrica-alertas">0</span>
+          <span class="metrica-label">Alertas / Cronómetros</span>
+        </div>
+      </div>
+
+      <div class="tarjeta-perfil bloque-separado">
+        <h3 class="subtitulo-bloque">Control de tiempos y alertas activas</h3>
+        <div id="alertas-cronometros" class="lista-items"></div>
+      </div>
+    </section>
+
+    <section id="sec-personal" class="seccion-panel">
+      <div class="tarjeta-perfil">
+        <h2>Personal</h2>
+        <p class="subtexto">Padrón orgánico, cronómetro de prueba de reclutas y búsqueda enfocada</p>
+
+        <div class="bloque-separado">
+          <label for="buscar-personal" class="label-campo">Buscar efectivo (oculta el resto al escribir)</label>
+          <input type="search" id="buscar-personal" placeholder="Ej. Josue, Ying, nick IG...">
+          <div class="filtro-barra filtro-grid">
+            <div>
+              <label for="filtro-division" class="label-campo">División orgánica</label>
+              <select id="filtro-division">
+                <option value="todas">Todas las divisiones</option>
+                <option value="Plana Mayor">Plana Mayor</option>
+                <option value="G.T.I.">Grupo Táctico Integral (G.T.I.)</option>
+                <option value="Aérea">Halcones Negros (Aérea)</option>
+                <option value="Blindados">División de Blindados</option>
+              </select>
+            </div>
+            <label class="check-item check-compacto">
+              <input type="checkbox" id="filtro-fe"> Solo Fuerzas Especiales
+            </label>
+          </div>
+        </div>
+
+        <form id="form-personal" class="form-panel bloque-separado">
+          <h3 class="subtitulo-bloque">Alta de efectivo / veterano</h3>
+          <input type="text" id="personal-nombre" placeholder="Apodo del clan (ej. Josue)" required>
+          <input type="text" id="personal-nick" placeholder="Nombre en Harekat 2 Online (opcional)">
+          <input type="text" id="personal-discord" placeholder="Usuario de Discord (referencia, ej. josue_ls)">
+
+          <div class="fila-dos">
+            <div>
+              <label for="personal-nivel" class="label-campo">Nivel en Harekat 2 Online (1–100)</label>
+              <input type="number" id="personal-nivel" min="1" max="100" value="1" required>
+            </div>
+            <div>
+              <label for="personal-merito" class="label-campo">Mérito acumulado inicial (0 por defecto)</label>
+              <input type="number" id="personal-merito" min="0" max="50000" value="0">
+            </div>
+          </div>
+
+          <div class="fila-dos">
+            <div>
+              <label for="personal-cargo" class="label-campo">Cargo</label>
+              <select id="personal-cargo">
+                <option value="Operador">Cargo: Operador</option>
+                <option value="Instructor">Cargo: Instructor</option>
+                <option value="Mando">Cargo: Mando</option>
+                <option value="Sin cargo">Sin cargo</option>
+              </select>
+            </div>
+            <div>
+              <label for="personal-rango" class="label-campo">Rango</label>
+              <select id="personal-rango">
+                <option value="Recluta">Recluta</option>
+                <option value="Soldado raso">Soldado raso</option>
+                <option value="Cabo segundo">Cabo segundo</option>
+                <option value="Cabo primero">Cabo primero</option>
+                <option value="Sargento segundo">Sargento segundo</option>
+                <option value="Sargento primero">Sargento primero</option>
+                <option value="Sargento mayor">Sargento mayor</option>
+                <option value="Subteniente">Subteniente</option>
+                <option value="Teniente">Teniente</option>
+                <option value="Capitán">Capitán</option>
+                <option value="Teniente coronel">Teniente coronel</option>
+                <option value="Comandante">Comandante</option>
+                <option value="General">General</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="fila-dos">
+            <div>
+              <label for="personal-division" class="label-campo">División orgánica</label>
+              <select id="personal-division">
+                <option value="Plana Mayor">Plana Mayor</option>
+                <option value="G.T.I.">G.T.I.</option>
+                <option value="Aérea">Aérea</option>
+                <option value="Blindados">Blindados</option>
+              </select>
+            </div>
+            <div>
+              <label for="personal-estado" class="label-campo">Estado inicial</label>
+              <input type="text" id="personal-estado" placeholder="Activo, Reserva, En instrucción">
+            </div>
+          </div>
+
+          <div class="checklist-box">
+            <label class="check-item">
+              <input type="checkbox" id="personal-fe"> Destacamento Fuerzas Especiales (req. Nv. 40 + Sargento segundo+)
+            </label>
+            <label class="check-item">
+              <input type="checkbox" id="personal-excepcion-fe"> Excepción de mando (alta retroactiva de veteranos / FE)
+            </label>
+          </div>
+          <p id="aviso-personal" class="aviso-error" aria-live="polite"></p>
+          <button type="submit" class="btn-dorado">Agregar efectivo</button>
+        </form>
+
+        <div id="lista-personal" class="lista-items bloque-separado"></div>
+      </div>
+    </section>
+
+    <section id="sec-academia" class="seccion-panel">
+      <div class="tarjeta-perfil">
+        <h2>Academia</h2>
+        <p class="subtexto">Cursos generales y especiales de Fuerzas Especiales (máx. 1 curso acreditado por día)</p>
+
+        <form id="form-curso" class="form-panel bloque-separado">
+          <h3 class="subtitulo-bloque">Crear curso o especialización</h3>
+          <input type="text" id="curso-titulo" placeholder="Nombre del curso (ej. Asalto FE)" required>
+          <input type="text" id="curso-nivel" placeholder="Nivel o referencia (ej. Titulares PvP)" required>
+          <div class="fila-dos">
+            <div>
+              <label for="curso-categoria" class="label-campo">Categoría</label>
+              <select id="curso-categoria">
+                <option value="General">General (todas las divisiones)</option>
+                <option value="Fuerzas Especiales">Fuerzas Especiales (plus mérito)</option>
+              </select>
+            </div>
+            <div>
+              <label for="curso-bono" class="label-campo">Mérito del curso (editable)</label>
+              <input type="number" id="curso-bono" min="1" max="500" value="35" required>
+            </div>
+          </div>
+          <button type="submit" class="btn-dorado">Agregar curso</button>
+        </form>
+
+        <div id="lista-cursos" class="lista-items bloque-separado"></div>
+
+        <form id="form-acreditar-curso" class="form-panel bloque-separado">
+          <h3 class="subtitulo-bloque">Acreditar curso al legajo (1/día)</h3>
+          <select id="acreditar-efectivo" required></select>
+          <select id="acreditar-curso" required></select>
+          <button type="submit" class="btn-secundario">Sumar mérito por curso</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="sec-progresion" class="seccion-panel">
+      <div class="tarjeta-perfil">
+        <h2>Progresión (Alumnos)</h2>
+        <p class="subtexto">Estado de mérito acumulado, recomendación de instructor, pupilo y control de ascenso (los entrenamientos diarios se cargan en Instructores)</p>
+
+        <div class="form-panel bloque-separado">
+          <label for="prog-efectivo" class="label-campo">Efectivo</label>
+          <select id="prog-efectivo"></select>
+
+          <div class="resumen-progreso" id="resumen-progreso"></div>
+
+          <div class="fila-dos">
+            <select id="prog-recomendacion">
+              <option value="Sin recomendar">Instructor: Sin recomendar</option>
+              <option value="En revisión">Instructor: En revisión</option>
+              <option value="Recomendado">Instructor: Recomendado</option>
+            </select>
+            <input type="text" id="prog-instructor-nombre" placeholder="Quién recomienda (ej. Ying)">
+          </div>
+          <button type="button" id="btn-guardar-rec" class="btn-secundario">Guardar recomendación</button>
+        </div>
+
+        <div class="bloque-ascenso bloque-separado">
+          <h3 class="subtitulo-bloque">Control de ascenso y pupilo</h3>
+          <div class="fila-dos">
+            <select id="ascenso-pupilo">
+              <option value="">Sin pupilo asignado</option>
+            </select>
+            <label class="check-item check-compacto">
+              <input type="checkbox" id="ascenso-excepcion"> Excepción Plana Mayor
+            </label>
+          </div>
+          <div id="estado-candado-ascenso" class="candado-box"></div>
+          <button type="button" id="btn-ascender" class="btn-dorado">Ascender al siguiente rango</button>
+        </div>
+
+        <h3 class="subtitulo-bloque bloque-separado">Escala de mérito acumulado</h3>
+        <div id="lista-escala" class="lista-escala"></div>
+      </div>
+    </section>
+
+    <section id="sec-instructores" class="seccion-panel">
+      <div class="tarjeta-perfil">
+        <h2>Instructores (Docencia)</h2>
+        <p class="subtexto">Informe grupal de hasta 16 participantes; los límites diarios se aplican al aprobar en Teniente coronel+</p>
+
+        <form id="form-docencia" class="form-panel bloque-separado">
+          <h3 class="subtitulo-bloque">Informe grupal de entrenamiento</h3>
+          <select id="doc-instructor" required></select>
+          <input type="text" id="doc-tema" placeholder="Tema o curso dictado (ej. CQB urbano)" required>
+          <input type="text" id="doc-acta" placeholder="Acta / referencia (Web o Discord)">
+
+          <div class="checklist-box">
+            <div class="item-header">
+              <p class="checklist-titulo">Participantes (<span id="doc-contador-filas">1</span>/16)</p>
+              <span class="subtexto">Tildes: Asis (+5) · Cond (+5) · Ejec (+10) · FE (+15)</span>
+            </div>
+            <div id="doc-participantes-lista" class="lista-items"></div>
+            <button type="button" id="btn-agregar-participante" class="btn-secundario">+ Agregar participante</button>
+          </div>
+
+          <button type="submit" class="btn-dorado">Enviar informe a revisión de Teniente coronel+</button>
+        </form>
+
+        <h3 class="subtitulo-bloque bloque-separado">Cola de revisión de docencia</h3>
+        <div id="lista-docencia" class="lista-items"></div>
+      </div>
+    </section>
+
+    <section id="sec-licencias" class="seccion-panel">
+      <div class="tarjeta-perfil">
+        <h2>Licencias</h2>
+        <p class="subtexto">Permisos por estudio, trabajo o conexión con cronómetro y renovación por días</p>
+
+        <form id="form-licencia" class="form-panel bloque-separado">
+          <h3 class="subtitulo-bloque">Otorgar / registrar licencia</h3>
+          <select id="lic-efectivo" required></select>
+          <div class="fila-dos">
+            <select id="lic-motivo">
+              <option value="Estudios / exámenes">Estudios / exámenes</option>
+              <option value="Trabajo">Trabajo</option>
+              <option value="Conexión / dispositivo">Conexión / dispositivo</option>
+              <option value="Personal">Personal</option>
+            </select>
+            <div>
+              <label for="lic-dias" class="label-campo">Duración (días)</label>
+              <input type="number" id="lic-dias" min="1" max="90" value="7" required>
+            </div>
+          </div>
+          <input type="text" id="lic-acta" placeholder="Referencia de solicitud o acta">
+          <button type="submit" class="btn-dorado">Activar licencia</button>
+        </form>
+
+        <h3 class="subtitulo-bloque bloque-separado">Licencias activas y cronómetros</h3>
+        <div id="lista-licencias" class="lista-items"></div>
+      </div>
+    </section>
+
+    <section id="sec-legajo" class="seccion-panel">
+      <div class="tarjeta-perfil">
+        <h2>Perfil y legajo</h2>
+        <p class="subtexto">Ficha, bandeja de avisos, sanciones con cronómetro y reducción de mérito</p>
+
+        <label for="legajo-efectivo" class="label-campo">Efectivo</label>
+        <select id="legajo-efectivo"></select>
+
+        <div class="subtabs" role="tablist">
+          <button type="button" class="subtab-btn activo" data-vista-legajo="publico">Público</button>
+          <button type="button" class="subtab-btn" data-vista-legajo="privado">Privado / Mérito</button>
+          <button type="button" class="subtab-btn" data-vista-legajo="sanciones">Sanciones</button>
+          <button type="button" class="subtab-btn" data-vista-legajo="bandeja" id="tab-bandeja">Bandeja (0)</button>
+        </div>
+
+        <div id="contenido-legajo" class="lista-items bloque-separado"></div>
+
+        <form id="form-sancion" class="form-panel bloque-separado">
+          <h3 class="subtitulo-bloque">Registrar sanción / acta externa (Teniente+)</h3>
+          <select id="sancion-tipo">
+            <option value="Observación">Observación (0 mérito)</option>
+            <option value="Amonestación">Amonestación (reducción leve)</option>
+            <option value="Reducción de mérito">Reducción de mérito (juicio externo)</option>
+            <option value="Suspensión">Suspensión (con cronómetro)</option>
+            <option value="Expulsión">Expulsión (última opción · Comandante+)</option>
+          </select>
+          <div class="fila-dos">
+            <div>
+              <label for="sancion-merito" class="label-campo">Descuento de mérito (piso 0)</label>
+              <input type="number" id="sancion-merito" min="0" max="10000" value="0">
+            </div>
+            <div>
+              <label for="sancion-dias" class="label-campo">Duración suspensión (días)</label>
+              <input type="number" id="sancion-dias" min="0" max="90" value="0">
+            </div>
+          </div>
+          <input type="text" id="sancion-acta" placeholder="Acta o referencia (ej. JUICIO-DC-19)">
+          <input type="text" id="sancion-motivo" placeholder="Motivo disciplinario" required>
+          <input type="text" id="sancion-emisor" placeholder="Emitido por (ej. johnn44)">
+          <button type="submit" class="btn-secundario">Guardar en registro disciplinario</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="sec-divisiones" class="seccion-panel">
+      <div class="tarjeta-perfil">
+        <h2>Divisiones</h2>
+        <p class="subtexto">Uniformes y notas orgánicas (deberes por rango en suspenso)</p>
+        <form id="form-uniforme" class="form-panel bloque-separado">
+          <select id="uniforme-division">
+            <option value="gti">Grupo Táctico Integral (G.T.I.)</option>
+            <option value="aerea">Halcones Negros (Aérea)</option>
+            <option value="blindados">División de Blindados</option>
+          </select>
+          <input type="text" id="uniforme-nombre" placeholder="Uniforme aprobado o propuesta" required>
+          <input type="text" id="uniforme-nota" placeholder="Nota Discord">
+          <button type="submit" class="btn-dorado">Guardar uniforme</button>
+        </form>
+        <div id="lista-divisiones" class="lista-items bloque-separado"></div>
+      </div>
+    </section>
+
+    <section id="sec-administracion" class="seccion-panel">
+      <div class="tarjeta-perfil">
+        <h2>Administración y Auditoría</h2>
+        <p class="subtexto">Permisos de prueba (nivel desde Teniente+, bajas solo Comandante y General), respaldo y bitácora</p>
+
+        <div class="form-panel bloque-separado">
+          <label for="sesion-rango-prueba" class="label-campo">Rango de sesión (prueba local)</label>
+          <select id="sesion-rango-prueba"></select>
+
+          <label for="admin-rango-nivel" class="label-campo">Nivel mínimo por rango (vacío = sin nivel fijo)</label>
+          <div class="fila-dos">
+            <select id="admin-rango-nivel"></select>
+            <input type="number" id="admin-nivel-min" min="1" max="100" placeholder="Vacío = libre">
+          </div>
+          <button type="button" id="btn-guardar-nivel-rango" class="btn-secundario">Guardar nivel del rango</button>
+        </div>
+
+        <div class="form-panel bloque-separado">
+          <h3 class="subtitulo-bloque">Respaldo JSON (exportar / importar)</h3>
+          <div class="fila-dos">
+            <button type="button" id="btn-exportar-json" class="btn-secundario">Exportar JSON</button>
+            <button type="button" id="btn-importar-json" class="btn-dorado">Importar JSON</button>
+          </div>
+          <textarea id="json-backup-area" rows="4" placeholder="Acá aparece el respaldo o pegá un JSON para restaurar..."></textarea>
+        </div>
+
+        <h3 class="subtitulo-bloque bloque-separado">Auditoría de Fuerzas Especiales y vacantes</h3>
+        <div id="auditoria-fe" class="lista-items"></div>
+
+        <h3 class="subtitulo-bloque bloque-separado">Bitácora de cambios (auditoría)</h3>
+        <div id="lista-auditoria" class="lista-items"></div>
+
+        <div class="bloque-separado">
+          <button type="button" id="btn-restablecer" class="btn-secundario">
+            Restablecer datos iniciales (v6.4)
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="sec-ayuda" class="seccion-panel">
+      <div class="tarjeta-perfil">
+        <h2>Centro de ayuda / Tutorial</h2>
+        <p class="subtexto">Guía oficial de LS CENTRAL v6.4 para Legión Sombra</p>
+
+        <div class="lista-items bloque-separado">
+          <article class="item-card">
+            <strong>1. Menú por rango y navegación</strong>
+            <p class="subtexto">Tocá el botón ☰ arriba a la izquierda para abrir el menú. Solo se muestran las secciones habilitadas para tu rango actual (General, Operaciones o Mando). En pruebas locales es orden visual; la seguridad por cuenta se cierra con Supabase y RLS.</p>
+          </article>
+          <article class="item-card">
+            <strong>2. Mérito acumulado y límites diarios</strong>
+            <p class="subtexto">El mérito NO se resetea a 0 al ascender: conservás tus puntos y sube el techo del siguiente rango. Los límites diarios (máx. 2 entrenamientos puntuables y 1 curso por día) se calculan al aprobar los informes del instructor, no por carga manual duplicada.</p>
+          </article>
+          <article class="item-card">
+            <strong>3. Informe grupal de instructores (hasta 16)</strong>
+            <p class="subtexto">En Instructores cargás un solo informe con el botón + para sumar participantes (con buscador y tildes de Asistencia +5, Conducta +5, Ejecución +10 y FE +15). Queda en Pendiente hasta que Teniente coronel, Comandante o General revise, edite y apruebe (tope 50 mérito de docencia).</p>
+          </article>
+          <article class="item-card">
+            <strong>4. Cronómetros (reclutas, licencias y suspensiones)</strong>
+            <p class="subtexto">Todos los cronómetros corren desde el timestamp exacto del alta o del acta/notificación. Reclutas: 7 días de prueba con aviso al vencer. Suspensiones: corren los días indicados y bloquean estado activo hasta vencer.</p>
+          </article>
+          <article class="item-card">
+            <strong>5. Licencias renovables</strong>
+            <p class="subtexto">En Licencias se registran permisos por estudio, trabajo o conexión con su acta. Si necesitás más tiempo, el mando puede Renovar indicando cuántos días adicionales se suman desde el momento de la renovación.</p>
+          </article>
+          <article class="item-card">
+            <strong>6. Sanciones, reducción de mérito y bajas</strong>
+            <p class="subtexto">Los juicios se resuelven afuera (Discord/consejo) y acá se asienta el acta. Tipos: Observación, Amonestación, Reducción de mérito (piso en 0), Suspensión con cronómetro y Expulsión (última opción). Editar nivel y sanciones: Teniente+. Bajas/expulsiones: solo Comandante y General con doble confirmación.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
