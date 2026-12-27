@@ -353,6 +353,7 @@ let vinculoDiscord = {
   vinculado: false,
   discordId: "",
   discordTag: "",
+  username: "",
   roles: [],
   rangoVerificado: "Recluta",
   cargoVerificado: "Operador",
@@ -393,15 +394,23 @@ function obtenerCargoEfectivo() {
   return vinculoDiscord.cargoVerificado || derivarCargoPorRango(obtenerRangoEfectivo());
 }
 
+function obtenerEfectivoVinculado() {
+  if (!vinculoDiscord.vinculado) return null;
+  const tagNorm = normalizarClave(vinculoDiscord.discordTag);
+  const userNorm = normalizarClave(vinculoDiscord.username || "");
+  return (
+    estado.personal.find(
+      (p) =>
+        (vinculoDiscord.discordId && p.discordId === vinculoDiscord.discordId) ||
+        (tagNorm && normalizarClave(p.discordTag) === tagNorm) ||
+        (userNorm && normalizarClave(p.nombre) === userNorm)
+    ) || null
+  );
+}
+
 function sincronizarEfectivoVinculado(vinculo) {
   if (!vinculo?.vinculado) return;
-  const tagNorm = normalizarClave(vinculo.discordTag);
-  const ef = estado.personal.find(
-    (p) =>
-      (vinculo.discordId && p.discordId === vinculo.discordId) ||
-      (tagNorm && normalizarClave(p.discordTag) === tagNorm) ||
-      normalizarClave(p.nombre) === normalizarClave(vinculo.username || "")
-  );
+  const ef = obtenerEfectivoVinculado();
   if (ef) {
     ef.discordId = vinculo.discordId || ef.discordId;
     ef.discordTag = vinculo.discordTag || ef.discordTag;
@@ -480,6 +489,7 @@ function desvincularDiscord() {
     vinculado: false,
     discordId: "",
     discordTag: "",
+    username: "",
     roles: [],
     rangoVerificado: "Recluta",
     cargoVerificado: "Operador",
@@ -737,10 +747,15 @@ function activarSeccion(sec) {
 function renderizarMenuDrawer(activa) {
   const cont = document.getElementById("drawer-grupos");
   const chip = document.getElementById("chip-rango-activo");
+  const usuarioEl = document.getElementById("drawer-usuario");
   const sub = document.getElementById("drawer-rango-sub");
   const rangoActual = obtenerRangoEfectivo();
   const cargoActual = obtenerCargoEfectivo();
+  const nombreUsuario = vinculoDiscord.vinculado
+    ? (vinculoDiscord.discordTag || vinculoDiscord.username || "Operador")
+    : "Operador";
 
+  if (usuarioEl) usuarioEl.textContent = nombreUsuario;
   if (chip) chip.textContent = vinculoDiscord.vinculado ? `${rangoActual} · ${cargoActual}` : "Recluta (Sin vincular)";
   if (sub) {
     sub.textContent = vinculoDiscord.vinculado
@@ -828,6 +843,34 @@ function renderizarBannerVinculoDiscord() {
 
 function renderizarInicio() {
   renderizarBannerVinculoDiscord();
+
+  const rangoActual = obtenerRangoEfectivo();
+  const cargoActual = obtenerCargoEfectivo();
+  const infoRango = obtenerInfoRango(rangoActual);
+  const efectivoVinculado = obtenerEfectivoVinculado();
+  const nombreUsuario = vinculoDiscord.vinculado
+    ? (vinculoDiscord.discordTag || vinculoDiscord.username || "Operador")
+    : null;
+
+  const setTxt = (id, valor) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(valor);
+  };
+
+  setTxt(
+    "titulo-bienvenida",
+    nombreUsuario ? `Bienvenido, ${nombreUsuario}` : "Bienvenido a LS CENTRAL"
+  );
+  setTxt(
+    "subtitulo-bienvenida",
+    nombreUsuario
+      ? `${efectivoVinculado?.division || "Legión Sombra"} · Cargo: ${cargoActual}`
+      : "Legión Sombra · Acceso general (vinculá Discord para tu ficha)"
+  );
+  setTxt("perfil-rango-activo", rangoActual);
+  setTxt("perfil-division-activa", efectivoVinculado?.division || "General");
+  setTxt("perfil-funcion-activa", infoRango.funcion);
+
   const ahora = Date.now();
   const feCount = estado.personal.filter((p) => p.esFE).length;
   const vacantesPendientes = estado.personal.reduce(
@@ -867,10 +910,6 @@ function renderizarInicio() {
       );
   });
 
-  const setTxt = (id, valor) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = String(valor);
-  };
   setTxt("metrica-personal", estado.personal.length);
   setTxt("metrica-fe", feCount);
   setTxt("metrica-vacantes", vacantesPendientes);
