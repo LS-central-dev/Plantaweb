@@ -374,7 +374,7 @@ async function sincronizarSupabaseGuardar() {
 
 function guardarEstado() {
   localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
-  sincizarSupabaseGuardar();
+  sincronizarSupabaseGuardar();
 }
 
 async function cargarEstadoDesdeSupabase() {
@@ -1292,6 +1292,20 @@ function renderizarAdministracion() {
   }
 }
 
+function limpiarFormulario(form, defaults = {}) {
+  if (!form) return;
+  form.reset();
+  Object.entries(defaults).forEach(([id, valor]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (el.type === "checkbox") {
+      el.checked = Boolean(valor);
+    } else {
+      el.value = String(valor);
+    }
+  });
+}
+
 // Eventos
 document.getElementById("buscar-personal")?.addEventListener("input", renderizarPersonal);
 document.getElementById("filtro-fe")?.addEventListener("change", renderizarPersonal);
@@ -1368,7 +1382,13 @@ formPersonal?.addEventListener("submit", (e) => {
   registrarAuditoria("ALTA", `${nombre} (${rango}) dado de alta.`);
   guardarEstado();
   renderizarTodo();
-  formPersonal.reset();
+  limpiarFormulario(formPersonal, {
+    "personal-nivel": 1,
+    "personal-merito": 0,
+    "personal-estado": "Activo",
+    "personal-fe": false,
+    "personal-excepcion-fe": false
+  });
 });
 
 const formCurso = document.getElementById("form-curso");
@@ -1383,7 +1403,10 @@ formCurso?.addEventListener("submit", (e) => {
   registrarAuditoria("CURSO", `Creado "${titulo}" (+${bono}).`);
   guardarEstado();
   renderizarTodo();
-  formCurso.reset();
+  limpiarFormulario(formCurso, {
+    "curso-categoria": "General",
+    "curso-bono": 35
+  });
 });
 
 const formAcreditar = document.getElementById("form-acreditar-curso");
@@ -1489,7 +1512,7 @@ formDocencia?.addEventListener("submit", (e) => {
   filasDocencia = [{ filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false }];
   guardarEstado();
   renderizarTodo();
-  formDocencia.reset();
+  limpiarFormulario(formDocencia);
 });
 
 const formLicencia = document.getElementById("form-licencia");
@@ -1514,7 +1537,7 @@ formLicencia?.addEventListener("submit", (e) => {
   registrarAuditoria("LICENCIA_ALTA", `${ef.nombre} ${dias}d.`);
   guardarEstado();
   renderizarTodo();
-  formLicencia.reset();
+  limpiarFormulario(formLicencia, { "lic-dias": 7 });
 });
 
 document.querySelectorAll(".subtab-btn").forEach((b) => {
@@ -1577,7 +1600,7 @@ formSancion?.addEventListener("submit", (e) => {
   estado.vistaLegajo = "sanciones";
   guardarEstado();
   renderizarTodo();
-  formSancion.reset();
+  limpiarFormulario(formSancion, { "sancion-merito": 0, "sancion-dias": 0 });
 });
 
 document.getElementById("sesion-rango-prueba")?.addEventListener("change", (e) => {
