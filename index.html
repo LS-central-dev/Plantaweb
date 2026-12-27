@@ -320,14 +320,14 @@
 
         <div class="subtabs" role="tablist">
           <button type="button" class="subtab-btn activo" data-vista-legajo="publico">Público</button>
-          <button type="button" class="subtab-btn" data-vista-legajo="privado">Privado / Mérito</button>
-          <button type="button" class="subtab-btn" data-vista-legajo="sanciones">Sanciones</button>
-          <button type="button" class="subtab-btn" data-vista-legajo="bandeja" id="tab-bandeja">Bandeja (0)</button>
+          <button type="button" class="subtab-btn" data-vista-legajo="privado" hidden>Privado / Mérito</button>
+          <button type="button" class="subtab-btn" data-vista-legajo="sanciones" hidden>Sanciones</button>
+          <button type="button" class="subtab-btn" data-vista-legajo="bandeja" id="tab-bandeja" hidden>Bandeja (0)</button>
         </div>
 
         <div id="contenido-legajo" class="lista-items bloque-separado"></div>
 
-        <form id="form-sancion" class="form-panel bloque-separado">
+        <form id="form-sancion" class="form-panel bloque-separado" hidden>
           <h3 class="subtitulo-bloque">Registrar sanción / acta externa (Teniente+)</h3>
           <select id="sancion-tipo">
             <option value="Observación">Observación (0 mérito)</option>

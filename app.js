@@ -14,12 +14,36 @@ window.appSupabase = supabase;
 
 const CLAVE_ESTADO = "ls_central_estado_v6_5";
 const CLAVE_VINCULO_DISCORD = "ls_discord_vinculo_v1";
+const CLAVE_SESION_LOCAL = "ls_sesion_local_v1";
 const MS_DIA = 24 * 60 * 60 * 1000;
 const DIAS_PRUEBA_RECLUTA = 7;
 const MAX_PARTICIPANTES_SALA = 16;
 const MAX_ENTRENAMIENTOS_DIA = 2;
 const MAX_CURSOS_DIA = 1;
 const MAX_MERITO_DOCENCIA_APROBADA = 50;
+
+const NIVEL_RANGO = {
+  "Recluta": 1,
+  "Soldado raso": 2,
+  "Cabo segundo": 3,
+  "Cabo primero": 4,
+  "Sargento segundo": 5,
+  "Sargento primero": 6,
+  "Sargento mayor": 7,
+  "Subteniente": 8,
+  "Teniente": 9,
+  "Capitán": 10,
+  "Teniente coronel": 11,
+  "Comandante": 12,
+  "General": 13
+};
+
+const RANGOS_ACREDITADORES = new Set([
+  "Capitán",
+  "Teniente coronel",
+  "Comandante",
+  "General"
+]);
 
 const ESCALA_RANGOS_BASE = [
   {
@@ -236,7 +260,6 @@ const RANGOS_BAJA_PERMITIDOS = new Set([
   "General"
 ]);
 
-// Equivalencia de roles de Discord (ID de rol o nombre normalizado) -> rango interno
 const MAPA_ROLES_DISCORD = {
   "general": "General",
   "comandante": "Comandante",
@@ -271,7 +294,7 @@ function derivarCargoPorRango(rango) {
 }
 
 function resolverRangoDesdeRolesDiscord(rolesDiscord = []) {
-  let mejorIdx = 0; // Recluta por defecto
+  let mejorIdx = 0;
   for (const rol of rolesDiscord) {
     const clave = normalizarClave(typeof rol === "string" ? rol : rol?.name || rol?.id || "");
     const rangoMap = MAPA_ROLES_DISCORD[clave];
@@ -360,12 +383,90 @@ let vinculoDiscord = {
   verificadoEnServidor: false
 };
 
+let sesionLocal = null;
 let indiceBajaArmado = null;
 let timerBajaArmado = null;
 let seccionActual = "inicio";
 let filasDocencia = [
   { filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false }
 ];
+
+function cargarSesionLocal() {
+  try {
+    const raw = sessionStorage.getItem(CLAVE_SESION_LOCAL) || localStorage.getItem(CLAVE_SESION_LOCAL);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.id && parsed.rango) sesionLocal = parsed;
+  } catch {
+    sesionLocal = null;
+  }
+}
+
+function guardarSesionLocal(usuario) {
+  sesionLocal = usuario;
+  if (!usuario) {
+    sessionStorage.removeItem(CLAVE_SESION_LOCAL);
+    localStorage.removeItem(CLAVE_SESION_LOCAL);
+    return;
+  }
+  const payload = JSON.stringify({
+    id: String(usuario.id),
+    nombre: String(usuario.nombre || usuario.id),
+    rango: usuario.rango
+  });
+  sessionStorage.setItem(CLAVE_SESION_LOCAL, payload);
+  localStorage.setItem(CLAVE_SESION_LOCAL, payload);
+}
+
+function obtenerUsuarioActual() {
+  if (vinculoDiscord.vinculado) {
+    return {
+      id: vinculoDiscord.discordId || vinculoDiscord.discordTag || vinculoDiscord.username || "discord-user",
+      nombre: vinculoDiscord.discordTag || vinculoDiscord.username || "Operador",
+      rango: vinculoDiscord.rangoVerificado || "Recluta",
+      fuente: "discord"
+    };
+  }
+  if (sesionLocal && sesionLocal.id && sesionLocal.rango) {
+    return { ...sesionLocal, fuente: "local" };
+  }
+  return null;
+}
+
+function tieneSesionActiva() {
+  return Boolean(obtenerUsuarioActual());
+}
+
+function puedeAcreditarCursos(usuario, alumno = null) {
+  if (!usuario || !usuario.id || !usuario.rango) {
+    return { ok: false, motivo: "Requiere sesión activa o Discord vinculado." };
+  }
+  const nivelUsuario = NIVEL_RANGO[usuario.rango] || 0;
+  const nivelTeniente = NIVEL_RANGO["Teniente"] || 9;
+  if (nivelUsuario <= nivelTeniente || !RANGOS_ACREDITADORES.has(usuario.rango)) {
+    return { ok: false, motivo: "Solo rangos mayores a Teniente pueden acreditar cursos." };
+  }
+  if (alumno) {
+    const mismoId = String(alumno.id) === String(usuario.id);
+    const mismoDiscord = alumno.discordId && String(alumno.discordId) === String(usuario.id);
+    const mismoNombre = normalizarClave(alumno.nombre) === normalizarClave(usuario.nombre);
+    if (mismoId || mismoDiscord || mismoNombre) {
+      return { ok: false, motivo: "No podés auto-acreditarte un curso." };
+    }
+  }
+  return { ok: true, motivo: "Autorizado" };
+}
+
+function puedeVerPanelPrivado(usuario, perfilObjetivo) {
+  if (!usuario || !usuario.id || !perfilObjetivo) return false;
+  const nivelUsuario = NIVEL_RANGO[usuario.rango] || 0;
+  const esMandoSuperior = nivelUsuario >= (NIVEL_RANGO["Comandante"] || 12);
+  const esPropietario =
+    String(usuario.id) === String(perfilObjetivo.id) ||
+    (perfilObjetivo.discordId && String(usuario.id) === String(perfilObjetivo.discordId)) ||
+    (usuario.nombre && normalizarClave(usuario.nombre) === normalizarClave(perfilObjetivo.nombre));
+  return esPropietario || esMandoSuperior;
+}
 
 function cargarVinculoLocal() {
   try {
@@ -385,22 +486,26 @@ function guardarVinculoLocal() {
 }
 
 function obtenerRangoEfectivo() {
-  if (!vinculoDiscord.vinculado) return "Recluta";
-  return vinculoDiscord.rangoVerificado || "Recluta";
+  const u = obtenerUsuarioActual();
+  return u ? u.rango : "Recluta";
 }
 
 function obtenerCargoEfectivo() {
-  if (!vinculoDiscord.vinculado) return "Operador";
-  return vinculoDiscord.cargoVerificado || derivarCargoPorRango(obtenerRangoEfectivo());
+  if (vinculoDiscord.vinculado) {
+    return vinculoDiscord.cargoVerificado || derivarCargoPorRango(obtenerRangoEfectivo());
+  }
+  return derivarCargoPorRango(obtenerRangoEfectivo());
 }
 
 function obtenerEfectivoVinculado() {
-  if (!vinculoDiscord.vinculado) return null;
-  const tagNorm = normalizarClave(vinculoDiscord.discordTag);
-  const userNorm = normalizarClave(vinculoDiscord.username || "");
+  const u = obtenerUsuarioActual();
+  if (!u) return null;
+  const tagNorm = normalizarClave(vinculoDiscord.discordTag || u.nombre);
+  const userNorm = normalizarClave(vinculoDiscord.username || u.nombre);
   return (
     estado.personal.find(
       (p) =>
+        String(p.id) === String(u.id) ||
         (vinculoDiscord.discordId && p.discordId === vinculoDiscord.discordId) ||
         (tagNorm && normalizarClave(p.discordTag) === tagNorm) ||
         (userNorm && normalizarClave(p.nombre) === userNorm)
@@ -496,6 +601,7 @@ function desvincularDiscord() {
     verificadoEnServidor: false
   };
   guardarVinculoLocal();
+  guardarSesionLocal(null);
   supabase.auth.signOut().catch(() => {});
   activarSeccion("inicio");
   renderizarTodo();
@@ -541,6 +647,7 @@ function cargarEstado() {
 
 const estado = cargarEstado();
 cargarVinculoLocal();
+cargarSesionLocal();
 
 async function sincronizarSupabaseGuardar() {
   try {
@@ -590,8 +697,9 @@ async function cargarEstadoDesdeSupabase() {
 
 function registrarAuditoria(accion, detalle) {
   if (!Array.isArray(estado.auditoria)) estado.auditoria = [];
-  const actor = vinculoDiscord.vinculado
-    ? `${vinculoDiscord.discordTag} (${obtenerRangoEfectivo()} · ${obtenerCargoEfectivo()})`
+  const u = obtenerUsuarioActual();
+  const actor = u
+    ? `${u.nombre} (${u.rango} · ${u.fuente})`
     : "No vinculado (Recluta)";
   estado.auditoria.unshift({
     id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -603,9 +711,9 @@ function registrarAuditoria(accion, detalle) {
   estado.auditoria = estado.auditoria.slice(0, 120);
 }
 
-const tienePermisoMandoLocal = (r) => vinculoDiscord.vinculado && RANGOS_MANDO_ADMIN.has(r);
-const puedeRevisarDocencia = (r) => vinculoDiscord.vinculado && RANGOS_REVISA_DOCENCIA.has(r);
-const puedeDarBajaLocal = (r) => vinculoDiscord.vinculado && RANGOS_BAJA_PERMITIDOS.has(r);
+const tienePermisoMandoLocal = (r) => tieneSesionActiva() && RANGOS_MANDO_ADMIN.has(r);
+const puedeRevisarDocencia = (r) => tieneSesionActiva() && RANGOS_REVISA_DOCENCIA.has(r);
+const puedeDarBajaLocal = (r) => tieneSesionActiva() && RANGOS_BAJA_PERMITIDOS.has(r);
 const indiceRango = (n) => estado.escalaRangos.findIndex((r) => r.nombre === n);
 const obtenerInfoRango = (n) => estado.escalaRangos.find((r) => r.nombre === n) || ESCALA_RANGOS_BASE[0];
 const rangoPermitidoEnMenu = (actual, minR) => {
@@ -749,18 +857,16 @@ function renderizarMenuDrawer(activa) {
   const chip = document.getElementById("chip-rango-activo");
   const usuarioEl = document.getElementById("drawer-usuario");
   const sub = document.getElementById("drawer-rango-sub");
+  const u = obtenerUsuarioActual();
   const rangoActual = obtenerRangoEfectivo();
   const cargoActual = obtenerCargoEfectivo();
-  const nombreUsuario = vinculoDiscord.vinculado
-    ? (vinculoDiscord.discordTag || vinculoDiscord.username || "Operador")
-    : "Operador";
 
-  if (usuarioEl) usuarioEl.textContent = nombreUsuario;
-  if (chip) chip.textContent = vinculoDiscord.vinculado ? `${rangoActual} · ${cargoActual}` : "Recluta (Sin vincular)";
+  if (usuarioEl) usuarioEl.textContent = u ? u.nombre : "Operador";
+  if (chip) chip.textContent = u ? `${rangoActual} · ${cargoActual}` : "Recluta (Sin vincular)";
   if (sub) {
-    sub.textContent = vinculoDiscord.vinculado
-      ? `Discord: ${vinculoDiscord.discordTag} · Cargo: ${cargoActual}`
-      : "Vinculá tu Discord para desbloquear tu rango y cargo";
+    sub.textContent = u
+      ? `${u.fuente === "discord" ? "Discord" : "Sesión local"}: ${u.nombre} · Cargo: ${cargoActual}`
+      : "Vinculá tu Discord o activá sesión local para desbloquear permisos";
   }
   if (!cont) return;
 
@@ -808,32 +914,50 @@ function renderizarBannerVinculoDiscord() {
     host.prepend(banner);
   }
 
-  if (!vinculoDiscord.vinculado) {
+  const u = obtenerUsuarioActual();
+  const opcionesLocal = estado.personal
+    .map((p) => `<option value="${p.id}" ${u && String(u.id) === String(p.id) ? "selected" : ""}>${p.nombre} (${p.rango})</option>`)
+    .join("");
+
+  if (!u) {
     banner.innerHTML = `
       <div class="item-header">
-        <strong>Cuenta de Discord no vinculada — Acceso restringido a Recluta</strong>
+        <strong>Sin sesión vinculada — Acceso público / Recluta</strong>
         <span class="badge-pendiente">Sin vincular</span>
       </div>
       <p class="subtexto">
-        Entraste como <strong>Recluta</strong> (cargo <strong>Operador</strong>). Vinculá tu Discord para validar tus roles y asignar tu rango y cargo automáticamente.
+        Lo privado queda oculto y no se pueden acreditar cursos. Podés probar con una sesión local o vincular Discord cuando retomes OAuth.
       </p>
-      <div class="item-acciones">
-        <button type="button" class="btn-dorado" id="btn-vincular-discord">Vincular Discord</button>
+      <div class="fila-dos bloque-separado">
+        <select id="sel-sesion-prueba">${opcionesLocal}</select>
+        <div class="item-acciones">
+          <button type="button" class="btn-dorado" id="btn-activar-sesion-prueba">Activar sesión local</button>
+          <button type="button" class="btn-editar" id="btn-vincular-discord">Vincular Discord</button>
+        </div>
       </div>
     `;
+    banner.querySelector("#btn-activar-sesion-prueba")?.addEventListener("click", () => {
+      const idSel = banner.querySelector("#sel-sesion-prueba")?.value;
+      const ef = estado.personal.find((p) => String(p.id) === String(idSel));
+      if (!ef) return;
+      guardarSesionLocal({ id: ef.id, nombre: ef.nombre, rango: ef.rango });
+      registrarAuditoria("SESION_LOCAL", `${ef.nombre} (${ef.rango})`);
+      guardarEstado();
+      renderizarTodo();
+    });
     banner.querySelector("#btn-vincular-discord")?.addEventListener("click", iniciarVinculacionDiscordOAuth);
   } else {
     banner.innerHTML = `
       <div class="item-header">
-        <strong>Discord vinculado: ${vinculoDiscord.discordTag}</strong>
+        <strong>Sesión activa (${u.fuente}): ${u.nombre}</strong>
         <span class="badge-ok">${obtenerRangoEfectivo()} · ${obtenerCargoEfectivo()}</span>
       </div>
       <p class="subtexto">
-        ${vinculoDiscord.verificadoEnServidor ? "Roles verificados por servidor." : "Roles sincronizados desde sesión (conectá DISCORD_VERIFY_ENDPOINT para validación estricta)."}
+        ${vinculoDiscord.vinculado && vinculoDiscord.verificadoEnServidor ? "Roles verificados por servidor." : "Sesión activa para pruebas locales (OAuth en pausa)."}
       </p>
       <div class="item-acciones">
-        <button type="button" class="btn-editar" id="btn-resync-discord">Reverificar roles</button>
-        <button type="button" class="btn-borrar" id="btn-desvincular-discord">Desvincular</button>
+        ${vinculoDiscord.vinculado ? `<button type="button" class="btn-editar" id="btn-resync-discord">Reverificar roles</button>` : ""}
+        <button type="button" class="btn-borrar" id="btn-desvincular-discord">Cerrar / Desvincular</button>
       </div>
     `;
     banner.querySelector("#btn-resync-discord")?.addEventListener("click", verificarSesionSupabaseDiscord);
@@ -844,13 +968,12 @@ function renderizarBannerVinculoDiscord() {
 function renderizarInicio() {
   renderizarBannerVinculoDiscord();
 
+  const u = obtenerUsuarioActual();
   const rangoActual = obtenerRangoEfectivo();
   const cargoActual = obtenerCargoEfectivo();
   const infoRango = obtenerInfoRango(rangoActual);
   const efectivoVinculado = obtenerEfectivoVinculado();
-  const nombreUsuario = vinculoDiscord.vinculado
-    ? (vinculoDiscord.discordTag || vinculoDiscord.username || "Operador")
-    : null;
+  const nombreUsuario = u ? u.nombre : null;
 
   const setTxt = (id, valor) => {
     const el = document.getElementById(id);
@@ -865,7 +988,7 @@ function renderizarInicio() {
     "subtitulo-bienvenida",
     nombreUsuario
       ? `${efectivoVinculado?.division || "Legión Sombra"} · Cargo: ${cargoActual}`
-      : "Legión Sombra · Acceso general (vinculá Discord para tu ficha)"
+      : "Legión Sombra · Acceso general (vinculá Discord o sesión local para tu ficha)"
   );
   setTxt("perfil-rango-activo", rangoActual);
   setTxt("perfil-division-activa", efectivoVinculado?.division || "General");
@@ -966,9 +1089,9 @@ function renderizarPersonal() {
     .map(({ ef, idx }) => {
       const btnNivel = puedeAdmin
         ? `<button type="button" class="btn-editar" data-editar-nivel="${idx}">Nivel</button>`
-        : `<button type="button" class="btn-editar" disabled title="Requiere vincular Discord y Teniente+">Nivel</button>`;
+        : `<button type="button" class="btn-editar" disabled title="Requiere sesión activa y Teniente+">Nivel</button>`;
       const btnBaja = !puedeBaja
-        ? `<button type="button" class="btn-borrar" disabled title="Solo Comandante y General vinculados">Baja</button>`
+        ? `<button type="button" class="btn-borrar" disabled title="Solo Comandante y General">Baja</button>`
         : indiceBajaArmado === idx
           ? `<button type="button" class="btn-borrar btn-confirmar-baja" data-confirmar-baja="${idx}">Confirmar baja</button>
              <button type="button" class="btn-editar" data-cancelar-baja="${idx}">Cancelar</button>`
@@ -1002,6 +1125,7 @@ function renderizarPersonal() {
     b.addEventListener("click", () => {
       const sel = document.getElementById("legajo-efectivo");
       if (sel) sel.value = b.dataset.verLegajo;
+      estado.vistaLegajo = "publico";
       renderizarLegajo();
       activarSeccion("legajo");
     });
@@ -1009,7 +1133,7 @@ function renderizarPersonal() {
 
   cont.querySelectorAll("[data-editar-nick]").forEach((b) => {
     b.addEventListener("click", () => {
-      if (!vinculoDiscord.vinculado) return window.alert("Vinculá tu Discord primero.");
+      if (!tieneSesionActiva()) return window.alert("Activá sesión o vinculá Discord primero.");
       const ef = estado.personal[Number(b.dataset.editarNick)];
       if (!ef) return;
       const nuevo = window.prompt(`Nick en Harekat 2 Online para ${ef.nombre}:`, ef.nickJuego || "");
@@ -1099,7 +1223,7 @@ function renderizarCursos() {
 
     cont.querySelectorAll("[data-curso-editar]").forEach((b) => {
       b.addEventListener("click", () => {
-        if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere Discord vinculado y Teniente+.");
+        if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere sesión activa y Teniente+.");
         const c = estado.cursos[Number(b.dataset.cursoEditar)];
         if (!c) return;
         const raw = window.prompt(`Mérito para "${c.titulo}":`, String(c.bono));
@@ -1112,7 +1236,7 @@ function renderizarCursos() {
 
     cont.querySelectorAll("[data-curso-borrar]").forEach((b) => {
       b.addEventListener("click", () => {
-        if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere Discord vinculado y Teniente+.");
+        if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere sesión activa y Teniente+.");
         estado.cursos.splice(Number(b.dataset.cursoBorrar), 1);
         guardarEstado();
         renderizarTodo();
@@ -1124,6 +1248,15 @@ function renderizarCursos() {
   const selCu = document.getElementById("acreditar-curso");
   if (selEf) selEf.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
   if (selCu) selCu.innerHTML = estado.cursos.map((c, i) => `<option value="${i}">${c.titulo} (+${c.bono})</option>`).join("");
+
+  const formAcr = document.getElementById("form-acreditar-curso");
+  const btnAcr = formAcr?.querySelector('button[type="submit"]');
+  const alumno = estado.personal[Number(selEf?.value) || 0];
+  const permiso = puedeAcreditarCursos(obtenerUsuarioActual(), alumno);
+  if (btnAcr) {
+    btnAcr.disabled = !permiso.ok;
+    btnAcr.title = permiso.motivo;
+  }
 }
 
 function renderizarProgresion() {
@@ -1168,8 +1301,8 @@ function renderizarProgresion() {
   if (inpRec) inpRec.value = ef.instructorRec || "";
 
   const evalAsc = evaluarAscenso(ef, excChk ? excChk.checked : false);
-  if (!vinculoDiscord.vinculado) {
-    candado.innerHTML = `<p class="aviso-error">Vinculá tu Discord para gestionar ascensos.</p>`;
+  if (!tieneSesionActiva()) {
+    candado.innerHTML = `<p class="aviso-error">Activá sesión o vinculá Discord para gestionar ascensos.</p>`;
     btnAsc.disabled = true;
   } else if (!evalAsc.siguiente) {
     candado.innerHTML = `<p class="subtexto">Rango máximo.</p>`;
@@ -1366,7 +1499,7 @@ function renderizarLicencias() {
 
   cont.querySelectorAll("[data-renovar-lic]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere Discord vinculado y Teniente+.");
+      if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere sesión activa y Teniente+.");
       const [efIdx, licIdx] = btn.dataset.renovarLic.split(":").map(Number);
       const ef = estado.personal[efIdx];
       const lic = ef && ef.licencias[licIdx];
@@ -1396,9 +1529,28 @@ function renderizarLegajo() {
 
   const ef = estado.personal[Number(sel.value) || 0];
   if (!ef) return;
-  const noLeidas = ef.notificaciones.filter((n) => !n.leida).length;
-  const tabBandeja = document.getElementById("tab-bandeja");
-  if (tabBandeja) tabBandeja.textContent = `Bandeja (${noLeidas})`;
+
+  const u = obtenerUsuarioActual();
+  const puedePrivado = puedeVerPanelPrivado(u, ef);
+  const puedeSancionar = tienePermisoMandoLocal(obtenerRangoEfectivo());
+
+  const tabPriv = document.querySelector('[data-vista-legajo="privado"]');
+  const tabSanc = document.querySelector('[data-vista-legajo="sanciones"]');
+  const tabBand = document.getElementById("tab-bandeja");
+  const formSanc = document.getElementById("form-sancion");
+
+  if (tabPriv) tabPriv.hidden = !puedePrivado;
+  if (tabSanc) tabSanc.hidden = !puedePrivado;
+  if (tabBand) {
+    tabBand.hidden = !puedePrivado;
+    const noLeidas = ef.notificaciones.filter((n) => !n.leida).length;
+    tabBand.textContent = `Bandeja (${noLeidas})`;
+  }
+  if (formSanc) formSanc.hidden = !puedeSancionar;
+
+  if (!puedePrivado && estado.vistaLegajo !== "publico") {
+    estado.vistaLegajo = "publico";
+  }
 
   document.querySelectorAll(".subtab-btn").forEach((b) => {
     b.classList.toggle("activo", b.dataset.vistaLegajo === estado.vistaLegajo);
@@ -1432,6 +1584,8 @@ function renderizarLegajo() {
         <div class="perfil-cursos-box"><span class="perfil-dato-label">Cursos aprobados</span><div class="perfil-cursos-lista">${cursosHtml}</div></div>
       </article>
     `;
+  } else if (!puedePrivado) {
+    cont.innerHTML = `<p class="aviso-error">Acceso restringido: solo el propietario, Comandante o General.</p>`;
   } else if (estado.vistaLegajo === "privado") {
     const pupilo = estado.personal.find((p) => p.id === ef.pupiloId);
     const techo = techoMeritoParaRango(ef.rango);
@@ -1498,7 +1652,7 @@ function renderizarLegajo() {
     });
     cont.querySelectorAll("[data-notif-aceptar-fe]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        if (!vinculoDiscord.vinculado) return window.alert("Vinculá tu Discord primero.");
+        if (!tieneSesionActiva()) return window.alert("Activá sesión o vinculá Discord primero.");
         const n = ef.notificaciones[Number(btn.dataset.notifAceptarFe)];
         if (!n) return;
         ef.esFE = true;
@@ -1592,12 +1746,13 @@ function limpiarFormulario(form, defaults = {}) {
 // Eventos
 document.getElementById("buscar-personal")?.addEventListener("input", renderizarPersonal);
 document.getElementById("filtro-fe")?.addEventListener("change", renderizarPersonal);
+document.getElementById("acreditar-efectivo")?.addEventListener("change", renderizarCursos);
 
 const formPersonal = document.getElementById("form-personal");
 formPersonal?.addEventListener("submit", (e) => {
   e.preventDefault();
   if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) {
-    window.alert("Solo mandos con Discord vinculado pueden dar de alta personal.");
+    window.alert("Solo mandos con sesión activa pueden dar de alta personal.");
     return;
   }
   const nombre = document.getElementById("personal-nombre").value.trim();
@@ -1682,7 +1837,7 @@ formPersonal?.addEventListener("submit", (e) => {
 const formCurso = document.getElementById("form-curso");
 formCurso?.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere Discord vinculado y Teniente+.");
+  if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere sesión activa y Teniente+.");
   const titulo = document.getElementById("curso-titulo").value.trim();
   const nivel = document.getElementById("curso-nivel").value.trim();
   const categoria = document.getElementById("curso-categoria").value === "Fuerzas Especiales" ? "Fuerzas Especiales" : "General";
@@ -1701,10 +1856,17 @@ formCurso?.addEventListener("submit", (e) => {
 const formAcreditar = document.getElementById("form-acreditar-curso");
 formAcreditar?.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (!vinculoDiscord.vinculado) return window.alert("Vinculá tu Discord para acreditar cursos.");
+  const usuario = obtenerUsuarioActual();
   const ef = estado.personal[Number(document.getElementById("acreditar-efectivo").value)];
   const cu = estado.cursos[Number(document.getElementById("acreditar-curso").value)];
   if (!ef || !cu) return;
+
+  const permiso = puedeAcreditarCursos(usuario, ef);
+  if (!permiso.ok) {
+    window.alert(permiso.motivo);
+    return;
+  }
+
   normalizarContadoresDiarios(ef);
   if (ef.cursosHoy >= MAX_CURSOS_DIA) {
     window.alert(`Límite diario de ${MAX_CURSOS_DIA} curso alcanzado.`);
@@ -1713,8 +1875,8 @@ formAcreditar?.addEventListener("submit", (e) => {
   ef.cursosHoy += 1;
   ef.merito += cu.bono;
   ef.cursosAprobados.push(`${cu.titulo} (${cu.categoria})`);
-  ef.historial.unshift({ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Curso ${cu.titulo} (+${cu.bono})` });
-  registrarAuditoria("CURSO_APROBADO", `${ef.nombre} +${cu.bono}.`);
+  ef.historial.unshift({ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Curso ${cu.titulo} (+${cu.bono}) por ${usuario.nombre}` });
+  registrarAuditoria("CURSO_APROBADO", `${usuario.nombre} acreditó ${cu.titulo} a ${ef.nombre} (+${cu.bono}).`);
   guardarEstado();
   renderizarTodo();
 });
@@ -1730,7 +1892,7 @@ document.getElementById("ascenso-pupilo")?.addEventListener("change", (e) => {
   renderizarProgresion();
 });
 document.getElementById("btn-guardar-rec")?.addEventListener("click", () => {
-  if (!vinculoDiscord.vinculado) return window.alert("Vinculá tu Discord primero.");
+  if (!tieneSesionActiva()) return window.alert("Activá sesión o vinculá Discord primero.");
   const ef = estado.personal[Number(document.getElementById("prog-efectivo").value)];
   if (!ef) return;
   ef.recomendacion = document.getElementById("prog-recomendacion").value;
@@ -1740,7 +1902,7 @@ document.getElementById("btn-guardar-rec")?.addEventListener("click", () => {
   renderizarProgresion();
 });
 document.getElementById("btn-ascender")?.addEventListener("click", () => {
-  if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere Discord vinculado y Teniente+.");
+  if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere sesión activa y Teniente+.");
   const ef = estado.personal[Number(document.getElementById("prog-efectivo").value)];
   const exc = document.getElementById("ascenso-excepcion").checked;
   if (!ef) return;
@@ -1774,7 +1936,7 @@ document.getElementById("btn-agregar-participante")?.addEventListener("click", (
 const formDocencia = document.getElementById("form-docencia");
 formDocencia?.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (!vinculoDiscord.vinculado) return window.alert("Vinculá tu Discord para cargar informes.");
+  if (!tieneSesionActiva()) return window.alert("Activá sesión o vinculá Discord para cargar informes.");
   const inst = estado.personal[Number(document.getElementById("doc-instructor").value)];
   const tema = document.getElementById("doc-tema").value.trim();
   const acta = document.getElementById("doc-acta").value.trim();
@@ -1813,7 +1975,7 @@ formDocencia?.addEventListener("submit", (e) => {
 const formLicencia = document.getElementById("form-licencia");
 formLicencia?.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere Discord vinculado y Teniente+.");
+  if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere sesión activa y Teniente+.");
   const ef = estado.personal[Number(document.getElementById("lic-efectivo").value)];
   const motivo = document.getElementById("lic-motivo").value;
   const dias = Math.max(1, Math.min(90, Math.round(Number(document.getElementById("lic-dias").value) || 7)));
@@ -1839,6 +2001,11 @@ formLicencia?.addEventListener("submit", (e) => {
 document.querySelectorAll(".subtab-btn").forEach((b) => {
   b.addEventListener("click", () => {
     const vista = b.dataset.vistaLegajo;
+    const ef = estado.personal[Number(document.getElementById("legajo-efectivo")?.value) || 0];
+    if (vista !== "publico" && !puedeVerPanelPrivado(obtenerUsuarioActual(), ef)) {
+      window.alert("Solo el propietario, Comandante o General pueden ver esta pestaña.");
+      return;
+    }
     if (["publico", "privado", "sanciones", "bandeja"].includes(vista)) {
       estado.vistaLegajo = vista;
       guardarEstado();
@@ -1853,7 +2020,7 @@ formSancion?.addEventListener("submit", (e) => {
   e.preventDefault();
   const rangoActual = obtenerRangoEfectivo();
   if (!tienePermisoMandoLocal(rangoActual)) {
-    window.alert("Solo Teniente o superior con Discord vinculado.");
+    window.alert("Solo Teniente o superior con sesión activa.");
     return;
   }
   const ef = estado.personal[Number(document.getElementById("legajo-efectivo").value)];
@@ -1866,7 +2033,7 @@ formSancion?.addEventListener("submit", (e) => {
   const emisor = document.getElementById("sancion-emisor").value.trim() || "Mando";
   if (!motivo) return;
   if (tipo === "Expulsión" && !puedeDarBajaLocal(rangoActual)) {
-    window.alert("Solo Comandante y General vinculados.");
+    window.alert("Solo Comandante y General.");
     return;
   }
   const ahora = Date.now();
@@ -1901,7 +2068,7 @@ formSancion?.addEventListener("submit", (e) => {
 });
 
 document.getElementById("btn-guardar-nivel-rango")?.addEventListener("click", () => {
-  if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere Discord vinculado y Teniente+.");
+  if (!tienePermisoMandoLocal(obtenerRangoEfectivo())) return window.alert("Requiere sesión activa y Teniente+.");
   const rango = document.getElementById("admin-rango-nivel").value;
   const raw = document.getElementById("admin-nivel-min").value.trim();
   const idx = indiceRango(rango);
@@ -1917,7 +2084,7 @@ document.getElementById("btn-exportar-json")?.addEventListener("click", () => {
   if (areaJson) areaJson.value = JSON.stringify(estado, null, 2);
 });
 document.getElementById("btn-importar-json")?.addEventListener("click", () => {
-  if (!puedeDarBajaLocal(obtenerRangoEfectivo())) return window.alert("Solo Comandante y General vinculados.");
+  if (!puedeDarBajaLocal(obtenerRangoEfectivo())) return window.alert("Solo Comandante y General.");
   if (!areaJson) return;
   try {
     const parsed = JSON.parse(areaJson.value);
@@ -1931,7 +2098,7 @@ document.getElementById("btn-importar-json")?.addEventListener("click", () => {
 });
 
 document.getElementById("btn-restablecer")?.addEventListener("click", () => {
-  if (!puedeDarBajaLocal(obtenerRangoEfectivo())) return window.alert("Solo Comandante y General vinculados.");
+  if (!puedeDarBajaLocal(obtenerRangoEfectivo())) return window.alert("Solo Comandante y General.");
   desarmarBaja();
   localStorage.removeItem(CLAVE_ESTADO);
   Object.assign(estado, clonarEstadoInicial());
