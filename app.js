@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm";
 
-const SUPABASE_URL = "https://vjnmwjssieootdzkqrdw.supabase.co";
+const SUPABASE_URL = "https://vjnwmjssieootdzkqrdw.supabase.co";
 const SUPABASE_KEY = "sb_publishable_x9aw1wpAG6FzUNMDDfZiCw_Ez4CvCAK";
 const TABLA_ESTADO = "estado_app";
 const ID_REGISTRO = "principal";
