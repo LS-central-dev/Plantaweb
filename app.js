@@ -1,4 +1,3 @@
-
 // @ts-nocheck
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm";
 
@@ -352,38 +351,6 @@ function formatearRestante(ms) {
   return `${horas}h ${minutos}m restantes`;
 }
 
-function crearMandoBase(id, nombre, rango, cargo, nivelJuego, estadoTxt) {
-  return {
-    id,
-    nombre,
-    nickJuego: "",
-    discordTag: "",
-    discordId: "",
-    nivelJuego,
-    cargo,
-    rango,
-    division: "Plana Mayor",
-    estado: estadoTxt,
-    esFE: true,
-    excepcionFE: true,
-    merito: 0,
-    entrenamientosRealizados: 1,
-    altaEn: Date.now() - 30 * MS_DIA,
-    claveDiaEntreno: claveHoy(),
-    entrenosHoy: 0,
-    claveDiaCurso: claveHoy(),
-    cursosHoy: 0,
-    pupiloId: "",
-    recomendacion: "Recomendado",
-    instructorRec: "Plana Mayor",
-    cursosAprobados: [],
-    historial: [],
-    sanciones: [],
-    licencias: [],
-    notificaciones: []
-  };
-}
-
 const estadoInicial = {
   cursos: [
     { titulo: "CQB (Combate en espacios cerrados)", nivel: "Base · G.T.I.", categoria: "General", bono: 35 },
@@ -392,12 +359,8 @@ const estadoInicial = {
     { titulo: "Formaciones de convoy", nivel: "Operativo · Clan", categoria: "General", bono: 35 },
     { titulo: "Operador titular PvP", nivel: "Destacamento FE", categoria: "Fuerzas Especiales", bono: 50 }
   ],
-  personal: [
-    crearMandoBase("p-1", "johnn44", "General", "Mando", 73, "Activo · Mando"),
-    crearMandoBase("p-2", "Ying", "Comandante", "Instructor", 85, "Activo"),
-    crearMandoBase("p-3", "Jhon Prens", "Comandante", "Mando", 84, "Activo"),
-    crearMandoBase("p-4", "Ductifull", "Comandante", "Instructor", 83, "Activo")
-  ],
+  // Padrón inicial limpio: las fichas se crean/vinculan al entrar
+  personal: [],
   escalaRangos: ESCALA_RANGOS_BASE,
   docencia: [],
   auditoria: [],
@@ -539,10 +502,41 @@ function obtenerEfectivoVinculado() {
   );
 }
 
-function sincronizarEfectivoVinculado(vinculo) {
+function asegurarFichaVinculada(vinculo) {
   if (!vinculo?.vinculado) return;
-  const ef = obtenerEfectivoVinculado();
-  if (ef) {
+  let ef = obtenerEfectivoVinculado();
+  if (!ef) {
+    ef = {
+      id: `p-${vinculo.discordId || Date.now()}`,
+      nombre: vinculo.username || vinculo.discordTag || "Operador",
+      nickJuego: "",
+      discordTag: vinculo.discordTag || "",
+      discordId: vinculo.discordId || "",
+      nivelJuego: 1,
+      cargo: vinculo.cargoVerificado || derivarCargoPorRango(vinculo.rangoVerificado),
+      rango: vinculo.rangoVerificado || "Recluta",
+      division: "General",
+      estado: "Activo",
+      esFE: vinculo.rangoVerificado === "General" || vinculo.rangoVerificado === "Comandante",
+      excepcionFE: false,
+      merito: 0,
+      entrenamientosRealizados: 0,
+      altaEn: Date.now(),
+      claveDiaEntreno: claveHoy(),
+      entrenosHoy: 0,
+      claveDiaCurso: claveHoy(),
+      cursosHoy: 0,
+      pupiloId: "",
+      recomendacion: "Sin recomendar",
+      instructorRec: "",
+      cursosAprobados: [],
+      historial: [],
+      sanciones: [],
+      licencias: [],
+      notificaciones: []
+    };
+    estado.personal.unshift(ef);
+  } else {
     ef.discordId = vinculo.discordId || ef.discordId;
     ef.discordTag = vinculo.discordTag || ef.discordTag;
     ef.rango = vinculo.rangoVerificado;
@@ -625,7 +619,7 @@ function aplicarVinculoDesdeRegistro(datos) {
   };
 
   guardarVinculoLocal();
-  sincronizarEfectivoVinculado(vinculoDiscord);
+  asegurarFichaVinculada(vinculoDiscord);
   registrarAuditoria(
     "DISCORD_CODIGO_VALIDADO",
     `${vinculoDiscord.discordTag} → ${rangoVerificado} / ${cargoVerificado}`
@@ -821,13 +815,13 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
   };
 
   guardarVinculoLocal();
-  sincronizarEfectivoVinculado(vinculoDiscord);
+  asegurarFichaVinculada(vinculoDiscord);
 
   const firmaAuditoria = `${user.id}:${rangoVerificado}:${cargoVerificado}`;
   if (registrarEvento && ultimoAuditoriaOAuthId !== firmaAuditoria) {
     ultimoAuditoriaOAuthId = firmaAuditoria;
     registrarAuditoria("DISCORD_VINCULADO", `${discordTag} → ${rangoVerificado} / ${cargoVerificado}`);
-    guardarEstado(false);
+    guardarEstado(true);
   }
 }
 
@@ -997,7 +991,7 @@ async function cargarEstadoDesdeSupabase() {
     if (data?.datos) {
       const normalizado = normalizarEstadoObjeto(data.datos);
       Object.assign(estado, normalizado);
-      sincronizarEfectivoVinculado(vinculoDiscord);
+      asegurarFichaVinculada(vinculoDiscord);
       try {
         localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
       } catch {
@@ -1426,7 +1420,7 @@ function renderizarPersonal() {
     });
 
   if (!lista.length) {
-    cont.innerHTML = `<p class="subtexto">No se encontró ningún efectivo con ese criterio.</p>`;
+    cont.innerHTML = `<p class="subtexto">No hay efectivos registrados todavía. Se crearán al vincular cuentas o dar de alta.</p>`;
     return;
   }
 
@@ -1593,7 +1587,9 @@ function renderizarCursos() {
   const selCu = document.getElementById("acreditar-curso");
   if (selEf) {
     const prevEf = selEf.value;
-    selEf.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+    selEf.innerHTML = estado.personal.length
+      ? estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("")
+      : `<option value="">Sin efectivos</option>`;
     if (prevEf && estado.personal[Number(prevEf)]) selEf.value = prevEf;
   }
   if (selCu) {
@@ -1607,8 +1603,8 @@ function renderizarCursos() {
   const alumno = estado.personal[Number(selEf?.value) || 0];
   const permiso = puedeAcreditarCursos(obtenerUsuarioActual(), alumno);
   if (btnAcr) {
-    btnAcr.disabled = !permiso.ok;
-    btnAcr.title = permiso.motivo;
+    btnAcr.disabled = !alumno || !permiso.ok;
+    btnAcr.title = !alumno ? "No hay efectivos registrados." : permiso.motivo;
   }
 }
 
@@ -1622,13 +1618,20 @@ function renderizarProgresion() {
   if (!selEf || !resumen || !selPupilo || !candado || !btnAsc) return;
 
   const prev = selEf.value;
-  selEf.innerHTML = estado.personal
-    .map((e, i) => `<option value="${i}">${e.nombre} · ${e.rango} · Nv. ${e.nivelJuego}</option>`)
-    .join("");
+  selEf.innerHTML = estado.personal.length
+    ? estado.personal
+        .map((e, i) => `<option value="${i}">${e.nombre} · ${e.rango} · Nv. ${e.nivelJuego}</option>`)
+        .join("")
+    : `<option value="">Sin efectivos</option>`;
   if (prev && estado.personal[Number(prev)]) selEf.value = prev;
 
   const ef = estado.personal[Number(selEf.value) || 0];
-  if (!ef) return;
+  if (!ef) {
+    resumen.innerHTML = `<p class="subtexto">Sin efectivos registrados todavía.</p>`;
+    candado.innerHTML = "";
+    btnAsc.disabled = true;
+    return;
+  }
   const techo = techoMeritoParaRango(ef.rango);
   const pct = Math.min(100, Math.round((ef.merito / techo) * 100));
 
@@ -1693,7 +1696,11 @@ function poblarSelectParticipanteDocencia(sel, fila) {
     (p) => !f || p.nombre.toLowerCase().includes(f) || (p.nickJuego || "").toLowerCase().includes(f)
   );
   const opts = candidatos.length ? candidatos : estado.personal;
-  const selectedId = fila.efectivoId || (opts[0] ? opts[0].id : "");
+  if (!opts.length) {
+    sel.innerHTML = `<option value="">Sin efectivos</option>`;
+    return;
+  }
+  const selectedId = fila.efectivoId || opts[0].id;
   sel.innerHTML = opts
     .map((p) => `<option value="${p.id}" ${p.id === selectedId ? "selected" : ""}>${p.nombre} (${p.rango})</option>`)
     .join("");
@@ -1765,7 +1772,9 @@ function renderizarDocencia() {
   const cont = document.getElementById("lista-docencia");
   if (selDoc) {
     const prev = selDoc.value;
-    selDoc.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+    selDoc.innerHTML = estado.personal.length
+      ? estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("")
+      : `<option value="">Sin efectivos</option>`;
     if (prev && estado.personal[Number(prev)]) selDoc.value = prev;
   }
   renderizarFilasDocencia();
@@ -1839,7 +1848,9 @@ function renderizarLicencias() {
   const cont = document.getElementById("lista-licencias");
   if (sel) {
     const prev = sel.value;
-    sel.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+    sel.innerHTML = estado.personal.length
+      ? estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("")
+      : `<option value="">Sin efectivos</option>`;
     if (prev && estado.personal[Number(prev)]) sel.value = prev;
   }
   if (!cont) return;
@@ -1896,11 +1907,16 @@ function renderizarLegajo() {
   if (!sel || !cont) return;
 
   const prev = sel.value;
-  sel.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+  sel.innerHTML = estado.personal.length
+    ? estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("")
+    : `<option value="">Sin efectivos</option>`;
   if (prev && estado.personal[Number(prev)]) sel.value = prev;
 
   const ef = estado.personal[Number(sel.value) || 0];
-  if (!ef) return;
+  if (!ef) {
+    cont.innerHTML = `<p class="subtexto">No hay fichas cargadas en el legajo.</p>`;
+    return;
+  }
 
   const u = obtenerUsuarioActual();
   const puedePrivado = puedeVerPanelPrivado(u, ef);
