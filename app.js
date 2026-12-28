@@ -640,56 +640,20 @@ async function validarCodigoVinculacionDiscord(codigoRaw) {
   renderizarBannerVinculoDiscord();
 
   try {
-    const { data: fila, error: errSelect } = await supabase
-      .from(TABLA_CODIGOS_DISCORD)
-      .select("*")
-      .eq("codigo", codigo)
-      .maybeSingle();
+    const { data, error } = await supabase.rpc("validar_codigo_discord", {
+      p_codigo: codigo
+    });
 
-    if (errSelect) {
-      const { data: rpcData, error: errRpc } = await supabase.rpc("validar_codigo_discord", {
-        p_codigo: codigo
-      });
-      if (errRpc) {
-        throw new Error(errSelect.message || errRpc.message);
-      }
-      const registroRpc = Array.isArray(rpcData) ? rpcData[0] : rpcData;
-      if (!registroRpc || registroRpc.ok === false) {
-        throw new Error(registroRpc?.mensaje || "Código inválido, vencido o ya utilizado.");
-      }
-      aplicarVinculoDesdeRegistro(registroRpc);
-      estadoValidacionCodigo = {
-        tipo: "ok",
-        mensaje: `Vinculado como ${vinculoDiscord.discordTag} (${vinculoDiscord.rangoVerificado}).`
-      };
-      renderizarTodo();
-      return;
+    if (error) {
+      throw new Error(error.message || "Error al consultar la función de validación.");
     }
 
-    if (!fila) {
-      throw new Error("El código no existe. Verificá que lo hayas copiado bien.");
-    }
-    if (fila.usado) {
-      throw new Error("Ese código ya fue utilizado.");
-    }
-    if (fila.expira_en && new Date(fila.expira_en).getTime() <= Date.now()) {
-      throw new Error("El código venció. Pedile uno nuevo al bot.");
+    const registro = Array.isArray(data) ? data[0] : data;
+    if (!registro || registro.ok === false) {
+      throw new Error(registro?.mensaje || "Código inválido, vencido o ya utilizado.");
     }
 
-    const { error: errUpdate } = await supabase
-      .from(TABLA_CODIGOS_DISCORD)
-      .update({
-        usado: true,
-        usado_en: new Date().toISOString()
-      })
-      .eq("codigo", codigo)
-      .eq("usado", false);
-
-    if (errUpdate) {
-      throw new Error(`No se pudo consumir el código: ${errUpdate.message}`);
-    }
-
-    aplicarVinculoDesdeRegistro(fila);
+    aplicarVinculoDesdeRegistro(registro);
     estadoValidacionCodigo = {
       tipo: "ok",
       mensaje: `Vinculado como ${vinculoDiscord.discordTag} (${vinculoDiscord.rangoVerificado}).`
