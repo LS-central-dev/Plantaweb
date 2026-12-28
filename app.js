@@ -1,3 +1,4 @@
+
 // @ts-nocheck
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm";
 
@@ -311,15 +312,23 @@ function derivarCargoPorRango(rango) {
 function resolverRangoDesdeRolesDiscord(rolesDiscord = []) {
   let mejorIdx = 0;
   for (const rol of rolesDiscord) {
-    const raw = typeof rol === "string" ? rol : rol?.name || rol?.id || "";
+    const raw = typeof rol === "string" ? rol : rol?.name || rol?.role_name || rol?.id || "";
     const clave = normalizarClave(raw);
     let rangoMap = MAPA_ROLES_DISCORD[clave];
 
     if (!rangoMap) {
-      if (clave.startsWith("teniente coronel")) rangoMap = "Teniente coronel";
+      if (clave.startsWith("general")) rangoMap = "General";
+      else if (clave.startsWith("comandante")) rangoMap = "Comandante";
+      else if (clave.startsWith("teniente coronel")) rangoMap = "Teniente coronel";
+      else if (clave.startsWith("capitan")) rangoMap = "Capitán";
+      else if (clave.startsWith("teniente")) rangoMap = "Teniente";
       else if (clave.startsWith("sub. teniente") || clave.startsWith("subteniente")) rangoMap = "Subteniente";
       else if (clave.startsWith("srt. mayor") || clave.startsWith("sargento mayor")) rangoMap = "Sargento mayor";
       else if (clave.includes("sargento primero") || clave.includes("sargentos primero")) rangoMap = "Sargento primero";
+      else if (clave.startsWith("sargento segundo")) rangoMap = "Sargento segundo";
+      else if (clave.startsWith("cabo primero")) rangoMap = "Cabo primero";
+      else if (clave.startsWith("cabo segundo")) rangoMap = "Cabo segundo";
+      else if (clave.startsWith("soldado raso")) rangoMap = "Soldado raso";
     }
 
     if (!rangoMap) continue;
@@ -729,12 +738,22 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
   }
 
   const meta = user.user_metadata || {};
-  const discordId = String(meta.provider_id || meta.sub || "");
+  const discordId = String(meta.provider_id || meta.sub || meta.custom_claims?.global_name || "");
+  const candidatosNombre = [
+    meta.full_name,
+    meta.user_name,
+    meta.name,
+    meta.preferred_username,
+    user.email
+  ]
+    .map((v) => normalizarClave(v || ""))
+    .filter(Boolean);
   const discordTag = String(meta.full_name || meta.user_name || meta.name || user.email || "Discord");
 
   let roles = Array.isArray(meta.roles) ? meta.roles : [];
   let verificadoEnServidor = false;
   let rangoDesdeBackend = "";
+  let cargoDesdeBackend = "";
 
   if (DISCORD_VERIFY_ENDPOINT && session.access_token) {
     try {
@@ -755,6 +774,7 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
         const json = await res.json();
         if (Array.isArray(json.roles)) roles = json.roles;
         if (typeof json.rango === "string" && json.rango.trim()) rangoDesdeBackend = json.rango.trim();
+        if (typeof json.cargo === "string" && json.cargo.trim()) cargoDesdeBackend = json.cargo.trim();
         verificadoEnServidor = Boolean(json.verified ?? (roles.length > 0 || rangoDesdeBackend));
       } else {
         console.warn("Verificación roles servidor HTTP:", res.status);
@@ -769,27 +789,30 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
       ? rangoDesdeBackend
       : resolverRangoDesdeRolesDiscord(roles);
 
-  if (!verificadoEnServidor && roles.length === 0 && !rangoDesdeBackend) {
-    const tagNorm = normalizarClave(discordTag);
-    const userNorm = normalizarClave(meta.user_name || "");
-    const coincide = estado.personal.find(
-      (p) =>
-        (discordId && p.discordId === discordId) ||
-        (tagNorm && normalizarClave(p.discordTag) === tagNorm) ||
-        (userNorm && normalizarClave(p.nombre) === userNorm)
-    );
-    if (coincide?.rango) {
-      rangoVerificado = coincide.rango;
-    }
+  const coincide = estado.personal.find((p) => {
+    if (discordId && p.discordId && String(p.discordId) === discordId) return true;
+    const pTag = normalizarClave(p.discordTag);
+    const pNom = normalizarClave(p.nombre);
+    return (pTag && candidatosNombre.includes(pTag)) || (pNom && candidatosNombre.includes(pNom));
+  });
+
+  if (rangoVerificado === "Recluta" && coincide?.rango && coincide.rango !== "Recluta") {
+    rangoVerificado = coincide.rango;
   }
 
-  const cargoVerificado = derivarCargoPorRango(rangoVerificado);
+  const idxActual = indiceRango(rangoVerificado);
+  const idxPrevio = vinculoDiscord.vinculado ? indiceRango(vinculoDiscord.rangoVerificado) : -1;
+  if (!verificadoEnServidor && roles.length === 0 && !rangoDesdeBackend && idxPrevio > idxActual) {
+    rangoVerificado = vinculoDiscord.rangoVerificado;
+  }
+
+  const cargoVerificado = cargoDesdeBackend || coincide?.cargo || derivarCargoPorRango(rangoVerificado);
 
   vinculoDiscord = {
     vinculado: true,
-    discordId,
+    discordId: discordId || coincide?.discordId || "",
     discordTag,
-    username: meta.user_name || discordTag,
+    username: meta.user_name || coincide?.nombre || discordTag,
     roles,
     rangoVerificado,
     cargoVerificado,
@@ -1268,7 +1291,7 @@ function renderizarBannerVinculoDiscord() {
             ? "Vinculado mediante código del bot en Supabase."
             : vinculoDiscord.verificadoEnServidor
               ? "Roles verificados por servidor."
-              : "Autenticado vía Discord OAuth (sin endpoint de roles; usando respaldo de ficha si existe)."
+              : "Autenticado vía Discord OAuth (respaldo de ficha / sesión activa)."
         }
       </p>
       ${estadoValidacionCodigo.mensaje ? `<p class="estado-vinculo-msg ${msgClase}">${estadoValidacionCodigo.mensaje}</p>` : ""}
@@ -1305,10 +1328,7 @@ function renderizarInicio() {
     if (el) el.textContent = String(valor);
   };
 
-  setTxt(
-    "titulo-bienvenida",
-    nombreUsuario ? `Bienvenido, ${nombreUsuario}` : "Bienvenido a LS CENTRAL"
-  );
+  setTxt("titulo-bienvenida", nombreUsuario ? `Bienvenido, ${nombreUsuario}` : "Bienvenido a LS CENTRAL");
   setTxt(
     "subtitulo-bienvenida",
     nombreUsuario
@@ -2477,7 +2497,11 @@ function renderizarTodo() {
   renderizarAdministracion();
 }
 
-renderizarTodo();
-verificarSesionSupabaseDiscord()
-  .then(() => cargarEstadoDesdeSupabase())
-  .finally(() => programarRender(10));
+async function inicializarApp() {
+  renderizarTodo();
+  await cargarEstadoDesdeSupabase();
+  await verificarSesionSupabaseDiscord();
+  renderizarTodo();
+}
+
+inicializarApp();
