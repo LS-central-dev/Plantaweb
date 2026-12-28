@@ -4,6 +4,7 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 const SUPABASE_URL = "https://vjnwmjssieootdzkqrdw.supabase.co";
 const SUPABASE_KEY = "sb_publishable_x9aw1wpAG6FzUNMDDfZiCw_Ez4CvCAK";
 const TABLA_ESTADO = "estado_app";
+const TABLA_CODIGOS_DISCORD = "codigos_vinculacion_discord";
 const ID_REGISTRO = "principal";
 
 // Endpoint opcional (Edge Function / backend) para verificar roles reales de Discord en servidor
@@ -379,9 +380,12 @@ let vinculoDiscord = {
   roles: [],
   rangoVerificado: "Recluta",
   cargoVerificado: "Operador",
-  verificadoEnServidor: false
+  verificadoEnServidor: false,
+  metodoVinculo: ""
 };
 
+let estadoValidacionCodigo = { tipo: "", mensaje: "" };
+let validandoCodigo = false;
 let indiceBajaArmado = null;
 let timerBajaArmado = null;
 let seccionActual = "inicio";
@@ -517,7 +521,121 @@ async function iniciarVinculacionDiscordOAuth() {
     }
   });
   if (error) {
-    window.alert(`No se pudo iniciar vínculo con Discord: ${error.message}`);
+    estadoValidacionCodigo = {
+      tipo: "error",
+      mensaje: `No se pudo iniciar vínculo con Discord: ${error.message}`
+    };
+    renderizarBannerVinculoDiscord();
+  }
+}
+
+function aplicarVinculoDesdeRegistro(datos) {
+  const roles = Array.isArray(datos.roles) ? datos.roles : [];
+  const rangoVerificado =
+    datos.rango && ESCALA_RANGOS_BASE.some((r) => r.nombre === datos.rango)
+      ? datos.rango
+      : resolverRangoDesdeRolesDiscord(roles);
+  const cargoVerificado = datos.cargo || derivarCargoPorRango(rangoVerificado);
+
+  vinculoDiscord = {
+    vinculado: true,
+    discordId: String(datos.discord_id || datos.discordId || ""),
+    discordTag: String(datos.discord_tag || datos.discordTag || datos.username || "Discord"),
+    username: String(datos.username || datos.discord_tag || "Discord"),
+    roles,
+    rangoVerificado,
+    cargoVerificado,
+    verificadoEnServidor: true,
+    metodoVinculo: "codigo_bot"
+  };
+
+  guardarVinculoLocal();
+  sincronizarEfectivoVinculado(vinculoDiscord);
+  registrarAuditoria(
+    "DISCORD_CODIGO_VALIDADO",
+    `${vinculoDiscord.discordTag} → ${rangoVerificado} / ${cargoVerificado}`
+  );
+  guardarEstado(true);
+}
+
+async function validarCodigoVinculacionDiscord(codigoRaw) {
+  const codigo = String(codigoRaw || "").trim().toUpperCase();
+  if (!codigo) {
+    estadoValidacionCodigo = { tipo: "error", mensaje: "Ingresá el código que te dio el bot." };
+    renderizarBannerVinculoDiscord();
+    return;
+  }
+
+  validandoCodigo = true;
+  estadoValidacionCodigo = { tipo: "info", mensaje: "Validando código en Supabase..." };
+  renderizarBannerVinculoDiscord();
+
+  try {
+    // 1) Intento por tabla directa codigos_vinculacion_discord
+    const { data: fila, error: errSelect } = await supabase
+      .from(TABLA_CODIGOS_DISCORD)
+      .select("*")
+      .eq("codigo", codigo)
+      .maybeSingle();
+
+    if (errSelect) {
+      // Fallback opcional si creaste una función RPC validar_codigo_discord(p_codigo)
+      const { data: rpcData, error: errRpc } = await supabase.rpc("validar_codigo_discord", {
+        p_codigo: codigo
+      });
+      if (errRpc) {
+        throw new Error(errSelect.message || errRpc.message);
+      }
+      const registroRpc = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+      if (!registroRpc || registroRpc.ok === false) {
+        throw new Error(registroRpc?.mensaje || "Código inválido, vencido o ya utilizado.");
+      }
+      aplicarVinculoDesdeRegistro(registroRpc);
+      estadoValidacionCodigo = {
+        tipo: "ok",
+        mensaje: `Vinculado como ${vinculoDiscord.discordTag} (${vinculoDiscord.rangoVerificado}).`
+      };
+      renderizarTodo();
+      return;
+    }
+
+    if (!fila) {
+      throw new Error("El código no existe. Verificá que lo hayas copiado bien.");
+    }
+    if (fila.usado) {
+      throw new Error("Ese código ya fue utilizado.");
+    }
+    if (fila.expira_en && new Date(fila.expira_en).getTime() <= Date.now()) {
+      throw new Error("El código venció. Pedile uno nuevo al bot.");
+    }
+
+    const { error: errUpdate } = await supabase
+      .from(TABLA_CODIGOS_DISCORD)
+      .update({
+        usado: true,
+        usado_en: new Date().toISOString()
+      })
+      .eq("codigo", codigo)
+      .eq("usado", false);
+
+    if (errUpdate) {
+      throw new Error(`No se pudo consumir el código: ${errUpdate.message}`);
+    }
+
+    aplicarVinculoDesdeRegistro(fila);
+    estadoValidacionCodigo = {
+      tipo: "ok",
+      mensaje: `Vinculado como ${vinculoDiscord.discordTag} (${vinculoDiscord.rangoVerificado}).`
+    };
+    renderizarTodo();
+  } catch (err) {
+    estadoValidacionCodigo = {
+      tipo: "error",
+      mensaje: err?.message || "No se pudo validar el código."
+    };
+  } finally {
+    validandoCodigo = false;
+    renderizarBannerVinculoDiscord();
   }
 }
 
@@ -527,7 +645,7 @@ async function verificarSesionSupabaseDiscord() {
     const session = data?.session;
     const user = session?.user;
     if (!user) {
-      if (vinculoDiscord.vinculado) {
+      if (vinculoDiscord.vinculado && vinculoDiscord.metodoVinculo !== "codigo_bot") {
         vinculoDiscord.vinculado = false;
         vinculoDiscord.verificadoEnServidor = false;
         guardarVinculoLocal();
@@ -569,7 +687,8 @@ async function verificarSesionSupabaseDiscord() {
       roles,
       rangoVerificado,
       cargoVerificado,
-      verificadoEnServidor
+      verificadoEnServidor,
+      metodoVinculo: "oauth"
     };
     guardarVinculoLocal();
     sincronizarEfectivoVinculado(vinculoDiscord);
@@ -589,8 +708,10 @@ function desvincularDiscord() {
     roles: [],
     rangoVerificado: "Recluta",
     cargoVerificado: "Operador",
-    verificadoEnServidor: false
+    verificadoEnServidor: false,
+    metodoVinculo: ""
   };
+  estadoValidacionCodigo = { tipo: "", mensaje: "" };
   guardarVinculoLocal();
   supabase.auth.signOut().catch(() => {});
   activarSeccion("inicio");
@@ -921,6 +1042,15 @@ function renderizarBannerVinculoDiscord() {
   }
 
   const u = obtenerUsuarioActual();
+  const prevInput = banner.querySelector("#input-codigo-discord");
+  const valorCodigoPrevio = prevInput ? prevInput.value : "";
+
+  const msgClase =
+    estadoValidacionCodigo.tipo === "ok"
+      ? "estado-vinculo-ok"
+      : estadoValidacionCodigo.tipo === "error"
+        ? "estado-vinculo-error"
+        : "subtexto";
 
   if (!u) {
     banner.innerHTML = `
@@ -929,12 +1059,37 @@ function renderizarBannerVinculoDiscord() {
         <span class="badge-pendiente">Sin vincular</span>
       </div>
       <p class="subtexto">
-        Lo privado queda oculto y no se pueden acreditar cursos. Vinculá tu cuenta de Discord para verificar tu identidad y rango.
+        Ingresá el código que te dio el bot de Discord para validar tu vinculación, o iniciá sesión con OAuth.
       </p>
+      <form id="form-codigo-discord" class="vinculo-codigo-form">
+        <label for="input-codigo-discord" class="label-campo">Código de vinculación del bot</label>
+        <div class="vinculo-codigo-fila">
+          <input
+            type="text"
+            id="input-codigo-discord"
+            class="input-codigo-vinculo"
+            placeholder="Ej. LS-8492"
+            autocomplete="off"
+            maxlength="24"
+            ${validandoCodigo ? "disabled" : ""}
+          >
+          <button type="submit" class="btn-dorado" id="btn-validar-codigo-discord" ${validandoCodigo ? "disabled" : ""}>
+            ${validandoCodigo ? "Validando..." : "Validar código"}
+          </button>
+        </div>
+        <p id="estado-codigo-discord" class="estado-vinculo-msg ${msgClase}" aria-live="polite">${estadoValidacionCodigo.mensaje}</p>
+      </form>
       <div class="item-acciones bloque-separado">
-        <button type="button" class="btn-dorado" id="btn-vincular-discord">Vincular con Discord</button>
+        <button type="button" class="btn-secundario" id="btn-vincular-discord">Vincular con Discord (OAuth)</button>
       </div>
     `;
+    const inp = banner.querySelector("#input-codigo-discord");
+    if (inp && valorCodigoPrevio) inp.value = valorCodigoPrevio;
+
+    banner.querySelector("#form-codigo-discord")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await validarCodigoVinculacionDiscord(inp?.value || "");
+    });
     banner.querySelector("#btn-vincular-discord")?.addEventListener("click", iniciarVinculacionDiscordOAuth);
   } else {
     banner.innerHTML = `
@@ -943,8 +1098,15 @@ function renderizarBannerVinculoDiscord() {
         <span class="badge-ok">${obtenerRangoEfectivo()} · ${obtenerCargoEfectivo()}</span>
       </div>
       <p class="subtexto">
-        ${vinculoDiscord.verificadoEnServidor ? "Roles verificados por servidor." : "Autenticado vía Discord OAuth."}
+        ${
+          vinculoDiscord.metodoVinculo === "codigo_bot"
+            ? "Vinculado mediante código del bot en Supabase."
+            : vinculoDiscord.verificadoEnServidor
+              ? "Roles verificados por servidor."
+              : "Autenticado vía Discord OAuth."
+        }
       </p>
+      ${estadoValidacionCodigo.mensaje ? `<p class="estado-vinculo-msg ${msgClase}">${estadoValidacionCodigo.mensaje}</p>` : ""}
       <div class="item-acciones">
         <button type="button" class="btn-editar" id="btn-resync-discord">Reverificar roles</button>
         <button type="button" class="btn-borrar" id="btn-desvincular-discord">Desvincular Discord</button>
@@ -1378,7 +1540,6 @@ function renderizarFilasDocencia() {
     poblarSelectParticipanteDocencia(sel, filasDocencia[idx]);
   });
 
-  // Sin re-renderizar todo el contenedor al escribir para no perder el foco en móvil
   cont.querySelectorAll("[data-doc-filtro]").forEach((inp) => {
     inp.addEventListener("input", (e) => {
       const idx = Number(e.currentTarget.dataset.docFiltro);

@@ -322,6 +322,49 @@ input[type="search"],
   font-size: 0.92rem;
 }
 
+.vinculo-codigo-form {
+  margin-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.vinculo-codigo-fila {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+.input-codigo-vinculo {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--borde);
+  background: var(--fondo);
+  color: var(--blanco);
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.input-codigo-vinculo:focus {
+  outline: none;
+  border-color: var(--dorado);
+}
+
+.estado-vinculo-msg {
+  font-size: 0.84rem;
+  min-height: 1.1em;
+}
+
+.estado-vinculo-ok {
+  color: var(--verde-ok);
+}
+
+.estado-vinculo-error {
+  color: var(--rojo-brillo);
+}
+
 .form-panel {
   display: grid;
   gap: 12px;
@@ -511,6 +554,7 @@ input[type="search"],
   padding: 16px;
   display: grid;
   gap: 8px;
+  margin-bottom: 14px;
 }
 
 .item-card-fe {
