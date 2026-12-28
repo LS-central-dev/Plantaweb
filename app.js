@@ -715,6 +715,12 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
   }
 
   const meta = user.user_metadata || {};
+  console.log("=== DEBUG DISCORD SESSION ===");
+  console.log("user_metadata (meta):", meta);
+  console.log("roles en meta:", meta.roles);
+  console.log("provider_token presente:", Boolean(session.provider_token));
+  console.log("=============================");
+
   const discordId = String(meta.provider_id || meta.sub || "");
   const discordTag = String(meta.full_name || meta.user_name || meta.name || user.email || "Discord");
 
