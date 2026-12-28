@@ -7,8 +7,8 @@ const TABLA_ESTADO = "estado_app";
 const TABLA_CODIGOS_DISCORD = "codigos_vinculacion_discord";
 const ID_REGISTRO = "principal";
 
-// Endpoint opcional (Edge Function / backend) para verificar roles reales de Discord en servidor
-const DISCORD_VERIFY_ENDPOINT = ""; // Ej: "https://<proyecto>.supabase.co/functions/v1/verificar-discord"
+// Edge Function de Supabase para verificar roles reales de Discord en servidor
+const DISCORD_VERIFY_ENDPOINT = "https://vjnwmjssieootdzkqrdw.supabase.co/functions/v1/verificar-discord";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: {
@@ -742,18 +742,22 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${session.access_token}`
+          Authorization: `Bearer ${session.access_token}`,
+          apikey: SUPABASE_KEY
         },
         body: JSON.stringify({
           provider_token: providerTokenActual || session.provider_token || null,
-          discord_id: discordId
+          discord_id: discordId,
+          discord_user_id: discordId
         })
       });
       if (res.ok) {
         const json = await res.json();
         if (Array.isArray(json.roles)) roles = json.roles;
-        if (typeof json.rango === "string") rangoDesdeBackend = json.rango;
-        verificadoEnServidor = Boolean(json.verified);
+        if (typeof json.rango === "string" && json.rango.trim()) rangoDesdeBackend = json.rango.trim();
+        verificadoEnServidor = Boolean(json.verified ?? (roles.length > 0 || rangoDesdeBackend));
+      } else {
+        console.warn("Verificación roles servidor HTTP:", res.status);
       }
     } catch (err) {
       console.warn("Verificación roles servidor:", err);
