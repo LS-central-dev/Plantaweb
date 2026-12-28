@@ -2,8 +2,7 @@
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm";
 
 const SUPABASE_URL = "https://vjnmwjssieootdzkqrdw.supabase.co";
-const SUPABASE_KEY = "https://vjnmwjssieootdzkqrdw.supabase.co/auth/v1/callback
-";
+const SUPABASE_KEY = "sb_publishable_x9aw1wpAG6FzUNMDDfZiCw_Ez4CvCAK";
 const TABLA_ESTADO = "estado_app";
 const ID_REGISTRO = "principal";
 
@@ -389,6 +388,16 @@ let seccionActual = "inicio";
 let filasDocencia = [
   { filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false }
 ];
+let guardandoSupabase = false;
+let timerRender = null;
+
+function programarRender(delay = 20) {
+  if (timerRender) clearTimeout(timerRender);
+  timerRender = setTimeout(() => {
+    timerRender = null;
+    renderizarTodo();
+  }, delay);
+}
 
 function obtenerUsuarioActual() {
   if (!vinculoDiscord.vinculado) return null;
@@ -448,7 +457,11 @@ function cargarVinculoLocal() {
 }
 
 function guardarVinculoLocal() {
-  localStorage.setItem(CLAVE_VINCULO_DISCORD, JSON.stringify(vinculoDiscord));
+  try {
+    localStorage.setItem(CLAVE_VINCULO_DISCORD, JSON.stringify(vinculoDiscord));
+  } catch {
+    // ignorar
+  }
 }
 
 function obtenerRangoEfectivo() {
@@ -487,12 +500,20 @@ function sincronizarEfectivoVinculado(vinculo) {
   }
 }
 
+function obtenerRedirectLimpio() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("code");
+  url.searchParams.delete("state");
+  url.hash = "";
+  return url.toString();
+}
+
 async function iniciarVinculacionDiscordOAuth() {
   const { error } = await supabase.auth.signInWithOAuth({
     provider: "discord",
     options: {
       scopes: "identify guilds.members.read",
-      redirectTo: window.location.href
+      redirectTo: obtenerRedirectLimpio()
     }
   });
   if (error) {
@@ -506,10 +527,11 @@ async function verificarSesionSupabaseDiscord() {
     const session = data?.session;
     const user = session?.user;
     if (!user) {
-      // Si no hay sesión OAuth activa en Supabase, no confiar en vínculo residual
-      vinculoDiscord.vinculado = false;
-      vinculoDiscord.verificadoEnServidor = false;
-      guardarVinculoLocal();
+      if (vinculoDiscord.vinculado) {
+        vinculoDiscord.vinculado = false;
+        vinculoDiscord.verificadoEnServidor = false;
+        guardarVinculoLocal();
+      }
       return;
     }
 
@@ -552,7 +574,7 @@ async function verificarSesionSupabaseDiscord() {
     guardarVinculoLocal();
     sincronizarEfectivoVinculado(vinculoDiscord);
     registrarAuditoria("DISCORD_VINCULADO", `${discordTag} → ${rangoVerificado} / ${cargoVerificado}`);
-    guardarEstado();
+    guardarEstado(false);
   } catch (err) {
     console.warn("Verificación Discord:", err);
   }
@@ -617,25 +639,38 @@ const estado = cargarEstado();
 cargarVinculoLocal();
 
 async function sincronizarSupabaseGuardar() {
+  if (guardandoSupabase) return;
+  guardandoSupabase = true;
   try {
     const { error } = await supabase
       .from(TABLA_ESTADO)
-      .upsert({
-        id: ID_REGISTRO,
-        datos: estado,
-        actualizado_en: new Date().toISOString()
-      });
+      .upsert(
+        {
+          id: ID_REGISTRO,
+          datos: estado,
+          actualizado_en: new Date().toISOString()
+        },
+        { onConflict: "id" }
+      );
     if (error) {
       console.warn("Supabase guardar:", error.message);
     }
   } catch (err) {
     console.warn("Supabase guardar (red):", err);
+  } finally {
+    guardandoSupabase = false;
   }
 }
 
-function guardarEstado() {
-  localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
-  sincronizarSupabaseGuardar();
+function guardarEstado(sincronizarRemoto = true) {
+  try {
+    localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
+  } catch {
+    // ignorar
+  }
+  if (sincronizarRemoto) {
+    sincronizarSupabaseGuardar();
+  }
 }
 
 async function cargarEstadoDesdeSupabase() {
@@ -654,8 +689,12 @@ async function cargarEstadoDesdeSupabase() {
       const normalizado = normalizarEstadoObjeto(data.datos);
       Object.assign(estado, normalizado);
       sincronizarEfectivoVinculado(vinculoDiscord);
-      localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
-      renderizarTodo();
+      try {
+        localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
+      } catch {
+        // ignorar
+      }
+      programarRender(10);
     }
   } catch (err) {
     console.warn("Supabase leer (red):", err);
@@ -802,9 +841,9 @@ function cerrarDrawer() {
   if (btnMenu) btnMenu.setAttribute("aria-expanded", "false");
 }
 
-if (btnMenu) btnMenu.addEventListener("click", abrirDrawer);
-if (btnCerrarDrawer) btnCerrarDrawer.addEventListener("click", cerrarDrawer);
-if (backdrop) backdrop.addEventListener("click", cerrarDrawer);
+btnMenu?.addEventListener("click", abrirDrawer);
+btnCerrarDrawer?.addEventListener("click", cerrarDrawer);
+backdrop?.addEventListener("click", cerrarDrawer);
 
 function activarSeccion(sec) {
   desarmarBaja();
@@ -911,7 +950,10 @@ function renderizarBannerVinculoDiscord() {
         <button type="button" class="btn-borrar" id="btn-desvincular-discord">Desvincular Discord</button>
       </div>
     `;
-    banner.querySelector("#btn-resync-discord")?.addEventListener("click", verificarSesionSupabaseDiscord);
+    banner.querySelector("#btn-resync-discord")?.addEventListener("click", async () => {
+      await verificarSesionSupabaseDiscord();
+      renderizarTodo();
+    });
     banner.querySelector("#btn-desvincular-discord")?.addEventListener("click", desvincularDiscord);
   }
 }
@@ -1197,8 +1239,16 @@ function renderizarCursos() {
 
   const selEf = document.getElementById("acreditar-efectivo");
   const selCu = document.getElementById("acreditar-curso");
-  if (selEf) selEf.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
-  if (selCu) selCu.innerHTML = estado.cursos.map((c, i) => `<option value="${i}">${c.titulo} (+${c.bono})</option>`).join("");
+  if (selEf) {
+    const prevEf = selEf.value;
+    selEf.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+    if (prevEf && estado.personal[Number(prevEf)]) selEf.value = prevEf;
+  }
+  if (selCu) {
+    const prevCu = selCu.value;
+    selCu.innerHTML = estado.cursos.map((c, i) => `<option value="${i}">${c.titulo} (+${c.bono})</option>`).join("");
+    if (prevCu && estado.cursos[Number(prevCu)]) selCu.value = prevCu;
+  }
 
   const formAcr = document.getElementById("form-acreditar-curso");
   const btnAcr = formAcr?.querySelector('button[type="submit"]');
@@ -1284,6 +1334,19 @@ function renderizarProgresion() {
   }
 }
 
+function poblarSelectParticipanteDocencia(sel, fila) {
+  if (!sel) return;
+  const f = fila.filtro.trim().toLowerCase();
+  const candidatos = estado.personal.filter(
+    (p) => !f || p.nombre.toLowerCase().includes(f) || (p.nickJuego || "").toLowerCase().includes(f)
+  );
+  const opts = candidatos.length ? candidatos : estado.personal;
+  const selectedId = fila.efectivoId || (opts[0] ? opts[0].id : "");
+  sel.innerHTML = opts
+    .map((p) => `<option value="${p.id}" ${p.id === selectedId ? "selected" : ""}>${p.nombre} (${p.rango})</option>`)
+    .join("");
+}
+
 function renderizarFilasDocencia() {
   const cont = document.getElementById("doc-participantes-lista");
   const contador = document.getElementById("doc-contador-filas");
@@ -1293,50 +1356,51 @@ function renderizarFilasDocencia() {
   if (btnAdd) btnAdd.disabled = filasDocencia.length >= MAX_PARTICIPANTES_SALA;
 
   cont.innerHTML = filasDocencia
-    .map((fila, i) => {
-      const f = fila.filtro.trim().toLowerCase();
-      const candidatos = estado.personal.filter(
-        (p) => !f || p.nombre.toLowerCase().includes(f) || (p.nickJuego || "").toLowerCase().includes(f)
-      );
-      const opts = candidatos.length ? candidatos : estado.personal;
-      const selectedId = fila.efectivoId || (opts[0] ? opts[0].id : "");
-      return `
-        <div class="participante-fila">
-          <div class="participante-top">
-            <input type="search" placeholder="Buscar efectivo #${i + 1}..." value="${fila.filtro}" data-doc-filtro="${i}">
-            ${filasDocencia.length > 1 ? `<button type="button" class="btn-borrar" data-doc-quitar="${i}">✕</button>` : ""}
-          </div>
-          <select data-doc-select="${i}">
-            ${opts.map((p) => `<option value="${p.id}" ${p.id === selectedId ? "selected" : ""}>${p.nombre} (${p.rango})</option>`).join("")}
-          </select>
-          <div class="participante-tildes">
-            <label class="check-item"><input type="checkbox" data-doc-chk="${i}:asis" ${fila.asis ? "checked" : ""}> Asis</label>
-            <label class="check-item"><input type="checkbox" data-doc-chk="${i}:cond" ${fila.cond ? "checked" : ""}> Cond</label>
-            <label class="check-item"><input type="checkbox" data-doc-chk="${i}:ejec" ${fila.ejec ? "checked" : ""}> Ejec</label>
-            <label class="check-item"><input type="checkbox" data-doc-chk="${i}:fe" ${fila.fe ? "checked" : ""}> FE</label>
-          </div>
+    .map((fila, i) => `
+      <div class="participante-fila">
+        <div class="participante-top">
+          <input type="search" placeholder="Buscar efectivo #${i + 1}..." value="${fila.filtro}" data-doc-filtro="${i}">
+          ${filasDocencia.length > 1 ? `<button type="button" class="btn-borrar" data-doc-quitar="${i}">✕</button>` : ""}
         </div>
-      `;
-    })
+        <select data-doc-select="${i}"></select>
+        <div class="participante-tildes">
+          <label class="check-item"><input type="checkbox" data-doc-chk="${i}:asis" ${fila.asis ? "checked" : ""}> Asis</label>
+          <label class="check-item"><input type="checkbox" data-doc-chk="${i}:cond" ${fila.cond ? "checked" : ""}> Cond</label>
+          <label class="check-item"><input type="checkbox" data-doc-chk="${i}:ejec" ${fila.ejec ? "checked" : ""}> Ejec</label>
+          <label class="check-item"><input type="checkbox" data-doc-chk="${i}:fe" ${fila.fe ? "checked" : ""}> FE</label>
+        </div>
+      </div>
+    `)
     .join("");
 
+  cont.querySelectorAll("[data-doc-select]").forEach((sel) => {
+    const idx = Number(sel.dataset.docSelect);
+    poblarSelectParticipanteDocencia(sel, filasDocencia[idx]);
+  });
+
+  // Sin re-renderizar todo el contenedor al escribir para no perder el foco en móvil
   cont.querySelectorAll("[data-doc-filtro]").forEach((inp) => {
     inp.addEventListener("input", (e) => {
-      filasDocencia[Number(e.currentTarget.dataset.docFiltro)].filtro = e.currentTarget.value;
-      renderizarFilasDocencia();
+      const idx = Number(e.currentTarget.dataset.docFiltro);
+      filasDocencia[idx].filtro = e.currentTarget.value;
+      const sel = cont.querySelector(`[data-doc-select="${idx}"]`);
+      poblarSelectParticipanteDocencia(sel, filasDocencia[idx]);
     });
   });
+
   cont.querySelectorAll("[data-doc-select]").forEach((sel) => {
     sel.addEventListener("change", (e) => {
       filasDocencia[Number(e.currentTarget.dataset.docSelect)].efectivoId = e.currentTarget.value;
     });
   });
+
   cont.querySelectorAll("[data-doc-chk]").forEach((chk) => {
     chk.addEventListener("change", (e) => {
       const [idx, campo] = e.currentTarget.dataset.docChk.split(":");
       filasDocencia[Number(idx)][campo] = e.currentTarget.checked;
     });
   });
+
   cont.querySelectorAll("[data-doc-quitar]").forEach((btn) => {
     btn.addEventListener("click", () => {
       filasDocencia.splice(Number(btn.dataset.docQuitar), 1);
@@ -1349,7 +1413,9 @@ function renderizarDocencia() {
   const selDoc = document.getElementById("doc-instructor");
   const cont = document.getElementById("lista-docencia");
   if (selDoc) {
+    const prev = selDoc.value;
     selDoc.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+    if (prev && estado.personal[Number(prev)]) selDoc.value = prev;
   }
   renderizarFilasDocencia();
   if (!cont) return;
@@ -1420,7 +1486,11 @@ function renderizarDocencia() {
 function renderizarLicencias() {
   const sel = document.getElementById("lic-efectivo");
   const cont = document.getElementById("lista-licencias");
-  if (sel) sel.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+  if (sel) {
+    const prev = sel.value;
+    sel.innerHTML = estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("");
+    if (prev && estado.personal[Number(prev)]) sel.value = prev;
+  }
   if (!cont) return;
 
   const ahora = Date.now();
@@ -1959,7 +2029,7 @@ document.querySelectorAll(".subtab-btn").forEach((b) => {
     }
     if (["publico", "privado", "sanciones", "bandeja"].includes(vista)) {
       estado.vistaLegajo = vista;
-      guardarEstado();
+      guardarEstado(false);
       renderizarLegajo();
     }
   });
@@ -2077,7 +2147,6 @@ function renderizarTodo() {
 }
 
 renderizarTodo();
-verificarSesionSupabaseDiscord().finally(() => {
-  renderizarTodo();
-  cargarEstadoDesdeSupabase();
-});
+verificarSesionSupabaseDiscord()
+  .then(() => cargarEstadoDesdeSupabase())
+  .finally(() => programarRender(10));
