@@ -271,11 +271,18 @@ const MAPA_ROLES_DISCORD = {
   "general": "General",
   "comandante": "Comandante",
   "teniente coronel": "Teniente coronel",
+  "teniente coronel. div. aerea": "Teniente coronel",
+  "teniente coronel. div. blindada": "Teniente coronel",
+  "teniente coronel. div. infanteria": "Teniente coronel",
+  "teniente coronel. div. infanter...": "Teniente coronel",
   "capitan": "Capitán",
   "teniente": "Teniente",
   "subteniente": "Subteniente",
+  "sub. teniente": "Subteniente",
   "sargento mayor": "Sargento mayor",
+  "srt. mayor": "Sargento mayor",
   "sargento primero": "Sargento primero",
+  "sargentos primero": "Sargento primero",
   "sargento segundo": "Sargento segundo",
   "cabo primero": "Cabo primero",
   "cabo segundo": "Cabo segundo",
@@ -287,6 +294,7 @@ function normalizarClave(texto) {
   return String(texto || "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
 }
@@ -303,8 +311,18 @@ function derivarCargoPorRango(rango) {
 function resolverRangoDesdeRolesDiscord(rolesDiscord = []) {
   let mejorIdx = 0;
   for (const rol of rolesDiscord) {
-    const clave = normalizarClave(typeof rol === "string" ? rol : rol?.name || rol?.id || "");
-    const rangoMap = MAPA_ROLES_DISCORD[clave];
+    const raw = typeof rol === "string" ? rol : rol?.name || rol?.id || "";
+    const clave = normalizarClave(raw);
+    let rangoMap = MAPA_ROLES_DISCORD[clave];
+
+    // Respaldo por si el nombre viene con prefijo o abreviatura nueva
+    if (!rangoMap) {
+      if (clave.startsWith("teniente coronel")) rangoMap = "Teniente coronel";
+      else if (clave.startsWith("sub. teniente") || clave.startsWith("subteniente")) rangoMap = "Subteniente";
+      else if (clave.startsWith("srt. mayor") || clave.startsWith("sargento mayor")) rangoMap = "Sargento mayor";
+      else if (clave.includes("sargento primero") || clave.includes("sargentos primero")) rangoMap = "Sargento primero";
+    }
+
     if (!rangoMap) continue;
     const idx = ESCALA_RANGOS_BASE.findIndex((r) => r.nombre === rangoMap);
     if (idx > mejorIdx) mejorIdx = idx;
