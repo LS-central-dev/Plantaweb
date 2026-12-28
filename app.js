@@ -315,7 +315,6 @@ function resolverRangoDesdeRolesDiscord(rolesDiscord = []) {
     const clave = normalizarClave(raw);
     let rangoMap = MAPA_ROLES_DISCORD[clave];
 
-    // Respaldo por si el nombre viene con prefijo o abreviatura nueva
     if (!rangoMap) {
       if (clave.startsWith("teniente coronel")) rangoMap = "Teniente coronel";
       else if (clave.startsWith("sub. teniente") || clave.startsWith("subteniente")) rangoMap = "Subteniente";
@@ -409,6 +408,7 @@ let vinculoDiscord = {
   metodoVinculo: ""
 };
 
+let providerTokenActual = "";
 let estadoValidacionCodigo = { tipo: "", mensaje: "" };
 let validandoCodigo = false;
 let indiceBajaArmado = null;
@@ -488,7 +488,18 @@ function cargarVinculoLocal() {
 
 function guardarVinculoLocal() {
   try {
-    localStorage.setItem(CLAVE_VINCULO_DISCORD, JSON.stringify(vinculoDiscord));
+    const copiaSegura = {
+      vinculado: vinculoDiscord.vinculado,
+      discordId: vinculoDiscord.discordId,
+      discordTag: vinculoDiscord.discordTag,
+      username: vinculoDiscord.username,
+      roles: vinculoDiscord.roles,
+      rangoVerificado: vinculoDiscord.rangoVerificado,
+      cargoVerificado: vinculoDiscord.cargoVerificado,
+      verificadoEnServidor: vinculoDiscord.verificadoEnServidor,
+      metodoVinculo: vinculoDiscord.metodoVinculo
+    };
+    localStorage.setItem(CLAVE_VINCULO_DISCORD, JSON.stringify(copiaSegura));
   } catch {
     // ignorar
   }
@@ -571,7 +582,7 @@ async function iniciarVinculacionDiscordOAuth() {
   const { error } = await supabase.auth.signInWithOAuth({
     provider: "discord",
     options: {
-      scopes: "identify guilds.members.read",
+      scopes: "identify guilds guilds.members.read",
       redirectTo: obtenerRedirectLimpio()
     }
   });
@@ -626,7 +637,6 @@ async function validarCodigoVinculacionDiscord(codigoRaw) {
   renderizarBannerVinculoDiscord();
 
   try {
-    // 1) Intento por tabla directa codigos_vinculacion_discord
     const { data: fila, error: errSelect } = await supabase
       .from(TABLA_CODIGOS_DISCORD)
       .select("*")
@@ -634,7 +644,6 @@ async function validarCodigoVinculacionDiscord(codigoRaw) {
       .maybeSingle();
 
     if (errSelect) {
-      // Fallback opcional si creaste una función RPC validar_codigo_discord(p_codigo)
       const { data: rpcData, error: errRpc } = await supabase.rpc("validar_codigo_discord", {
         p_codigo: codigo
       });
@@ -697,6 +706,7 @@ async function validarCodigoVinculacionDiscord(codigoRaw) {
 async function procesarSesionSupabase(session, { registrarEvento = false } = {}) {
   const user = session?.user;
   if (!user) {
+    providerTokenActual = "";
     if (vinculoDiscord.vinculado && vinculoDiscord.metodoVinculo !== "codigo_bot") {
       vinculoDiscord = {
         vinculado: false,
@@ -714,18 +724,17 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
     return;
   }
 
-  const meta = user.user_metadata || {};
-  console.log("=== DEBUG DISCORD SESSION ===");
-  console.log("user_metadata (meta):", meta);
-  console.log("roles en meta:", meta.roles);
-  console.log("provider_token presente:", Boolean(session.provider_token));
-  console.log("=============================");
+  if (session.provider_token) {
+    providerTokenActual = session.provider_token;
+  }
 
+  const meta = user.user_metadata || {};
   const discordId = String(meta.provider_id || meta.sub || "");
   const discordTag = String(meta.full_name || meta.user_name || meta.name || user.email || "Discord");
 
   let roles = Array.isArray(meta.roles) ? meta.roles : [];
   let verificadoEnServidor = false;
+  let rangoDesdeBackend = "";
 
   if (DISCORD_VERIFY_ENDPOINT && session.access_token) {
     try {
@@ -735,11 +744,15 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
           "Content-Type": "application/json",
           Authorization: `Bearer ${session.access_token}`
         },
-        body: JSON.stringify({ provider_token: session.provider_token || null, discord_id: discordId })
+        body: JSON.stringify({
+          provider_token: providerTokenActual || session.provider_token || null,
+          discord_id: discordId
+        })
       });
       if (res.ok) {
         const json = await res.json();
         if (Array.isArray(json.roles)) roles = json.roles;
+        if (typeof json.rango === "string") rangoDesdeBackend = json.rango;
         verificadoEnServidor = Boolean(json.verified);
       }
     } catch (err) {
@@ -747,7 +760,25 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
     }
   }
 
-  const rangoVerificado = resolverRangoDesdeRolesDiscord(roles);
+  let rangoVerificado =
+    rangoDesdeBackend && ESCALA_RANGOS_BASE.some((r) => r.nombre === rangoDesdeBackend)
+      ? rangoDesdeBackend
+      : resolverRangoDesdeRolesDiscord(roles);
+
+  if (!verificadoEnServidor && roles.length === 0 && !rangoDesdeBackend) {
+    const tagNorm = normalizarClave(discordTag);
+    const userNorm = normalizarClave(meta.user_name || "");
+    const coincide = estado.personal.find(
+      (p) =>
+        (discordId && p.discordId === discordId) ||
+        (tagNorm && normalizarClave(p.discordTag) === tagNorm) ||
+        (userNorm && normalizarClave(p.nombre) === userNorm)
+    );
+    if (coincide?.rango) {
+      rangoVerificado = coincide.rango;
+    }
+  }
+
   const cargoVerificado = derivarCargoPorRango(rangoVerificado);
 
   vinculoDiscord = {
@@ -794,7 +825,6 @@ async function verificarSesionSupabaseDiscord() {
   }
 }
 
-// Listener oficial de cambios de sesión (PKCE callback, refresh, sign out)
 supabase.auth.onAuthStateChange((event, session) => {
   if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "USER_UPDATED") {
     estadoValidacionCodigo = {
@@ -809,6 +839,7 @@ supabase.auth.onAuthStateChange((event, session) => {
         programarRender(10);
       });
   } else if (event === "SIGNED_OUT") {
+    providerTokenActual = "";
     if (vinculoDiscord.metodoVinculo !== "codigo_bot") {
       vinculoDiscord = {
         vinculado: false,
@@ -828,6 +859,7 @@ supabase.auth.onAuthStateChange((event, session) => {
 });
 
 function desvincularDiscord() {
+  providerTokenActual = "";
   vinculoDiscord = {
     vinculado: false,
     discordId: "",
@@ -1232,7 +1264,7 @@ function renderizarBannerVinculoDiscord() {
             ? "Vinculado mediante código del bot en Supabase."
             : vinculoDiscord.verificadoEnServidor
               ? "Roles verificados por servidor."
-              : "Autenticado vía Discord OAuth."
+              : "Autenticado vía Discord OAuth (sin endpoint de roles; usando respaldo de ficha si existe)."
         }
       </p>
       ${estadoValidacionCodigo.mensaje ? `<p class="estado-vinculo-msg ${msgClase}">${estadoValidacionCodigo.mensaje}</p>` : ""}
@@ -1242,7 +1274,12 @@ function renderizarBannerVinculoDiscord() {
       </div>
     `;
     banner.querySelector("#btn-resync-discord")?.addEventListener("click", async () => {
-      await verificarSesionSupabaseDiscord();
+      const { data } = await supabase.auth.getSession();
+      if (data?.session) {
+        await procesarSesionSupabase(data.session, { registrarEvento: false });
+      } else {
+        await verificarSesionSupabaseDiscord();
+      }
       renderizarTodo();
     });
     banner.querySelector("#btn-desvincular-discord")?.addEventListener("click", desvincularDiscord);
