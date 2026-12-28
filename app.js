@@ -10,7 +10,14 @@ const ID_REGISTRO = "principal";
 // Endpoint opcional (Edge Function / backend) para verificar roles reales de Discord en servidor
 const DISCORD_VERIFY_ENDPOINT = ""; // Ej: "https://<proyecto>.supabase.co/functions/v1/verificar-discord"
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
+    flowType: "pkce"
+  }
+});
 window.appSupabase = supabase;
 
 const CLAVE_ESTADO = "ls_central_estado_v6_5";
@@ -394,6 +401,7 @@ let filasDocencia = [
 ];
 let guardandoSupabase = false;
 let timerRender = null;
+let ultimoAuditoriaOAuthId = "";
 
 function programarRender(delay = 20) {
   if (timerRender) clearTimeout(timerRender);
@@ -506,13 +514,42 @@ function sincronizarEfectivoVinculado(vinculo) {
 
 function obtenerRedirectLimpio() {
   const url = new URL(window.location.href);
-  url.searchParams.delete("code");
-  url.searchParams.delete("state");
+  ["code", "state", "error", "error_code", "error_description"].forEach((k) => url.searchParams.delete(k));
   url.hash = "";
   return url.toString();
 }
 
+function limpiarParametrosCallbackEnUrl() {
+  const url = new URL(window.location.href);
+  const paramsCallback = ["code", "state", "error", "error_code", "error_description"];
+  const teniaQuery = paramsCallback.some((k) => url.searchParams.has(k));
+  const teniaHashAuth =
+    url.hash.includes("access_token=") ||
+    url.hash.includes("refresh_token=") ||
+    url.hash.includes("error_description=");
+
+  if (teniaQuery || teniaHashAuth) {
+    paramsCallback.forEach((k) => url.searchParams.delete(k));
+    const limpio = `${url.origin}${url.pathname}${url.search}`;
+    window.history.replaceState({}, document.title, limpio);
+  }
+}
+
+function leerErrorCallbackUrl() {
+  const url = new URL(window.location.href);
+  const qErr = url.searchParams.get("error_description") || url.searchParams.get("error");
+  if (qErr) return decodeURIComponent(qErr);
+  if (url.hash && url.hash.includes("error_description=")) {
+    const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
+    return hashParams.get("error_description") || hashParams.get("error") || "";
+  }
+  return "";
+}
+
 async function iniciarVinculacionDiscordOAuth() {
+  estadoValidacionCodigo = { tipo: "info", mensaje: "Redirigiendo a Discord..." };
+  renderizarBannerVinculoDiscord();
+
   const { error } = await supabase.auth.signInWithOAuth({
     provider: "discord",
     options: {
@@ -639,28 +676,35 @@ async function validarCodigoVinculacionDiscord(codigoRaw) {
   }
 }
 
-async function verificarSesionSupabaseDiscord() {
-  try {
-    const { data } = await supabase.auth.getSession();
-    const session = data?.session;
-    const user = session?.user;
-    if (!user) {
-      if (vinculoDiscord.vinculado && vinculoDiscord.metodoVinculo !== "codigo_bot") {
-        vinculoDiscord.vinculado = false;
-        vinculoDiscord.verificadoEnServidor = false;
-        guardarVinculoLocal();
-      }
-      return;
+async function procesarSesionSupabase(session, { registrarEvento = false } = {}) {
+  const user = session?.user;
+  if (!user) {
+    if (vinculoDiscord.vinculado && vinculoDiscord.metodoVinculo !== "codigo_bot") {
+      vinculoDiscord = {
+        vinculado: false,
+        discordId: "",
+        discordTag: "",
+        username: "",
+        roles: [],
+        rangoVerificado: "Recluta",
+        cargoVerificado: "Operador",
+        verificadoEnServidor: false,
+        metodoVinculo: ""
+      };
+      guardarVinculoLocal();
     }
+    return;
+  }
 
-    const meta = user.user_metadata || {};
-    const discordId = meta.provider_id || meta.sub || "";
-    const discordTag = meta.full_name || meta.user_name || meta.name || user.email || "Discord";
+  const meta = user.user_metadata || {};
+  const discordId = String(meta.provider_id || meta.sub || "");
+  const discordTag = String(meta.full_name || meta.user_name || meta.name || user.email || "Discord");
 
-    let roles = Array.isArray(meta.roles) ? meta.roles : [];
-    let verificadoEnServidor = false;
+  let roles = Array.isArray(meta.roles) ? meta.roles : [];
+  let verificadoEnServidor = false;
 
-    if (DISCORD_VERIFY_ENDPOINT && session.access_token) {
+  if (DISCORD_VERIFY_ENDPOINT && session.access_token) {
+    try {
       const res = await fetch(DISCORD_VERIFY_ENDPOINT, {
         method: "POST",
         headers: {
@@ -674,30 +718,90 @@ async function verificarSesionSupabaseDiscord() {
         if (Array.isArray(json.roles)) roles = json.roles;
         verificadoEnServidor = Boolean(json.verified);
       }
+    } catch (err) {
+      console.warn("Verificación roles servidor:", err);
     }
+  }
 
-    const rangoVerificado = resolverRangoDesdeRolesDiscord(roles);
-    const cargoVerificado = derivarCargoPorRango(rangoVerificado);
+  const rangoVerificado = resolverRangoDesdeRolesDiscord(roles);
+  const cargoVerificado = derivarCargoPorRango(rangoVerificado);
 
-    vinculoDiscord = {
-      vinculado: true,
-      discordId,
-      discordTag,
-      username: meta.user_name || discordTag,
-      roles,
-      rangoVerificado,
-      cargoVerificado,
-      verificadoEnServidor,
-      metodoVinculo: "oauth"
-    };
-    guardarVinculoLocal();
-    sincronizarEfectivoVinculado(vinculoDiscord);
+  vinculoDiscord = {
+    vinculado: true,
+    discordId,
+    discordTag,
+    username: meta.user_name || discordTag,
+    roles,
+    rangoVerificado,
+    cargoVerificado,
+    verificadoEnServidor,
+    metodoVinculo: "oauth"
+  };
+
+  guardarVinculoLocal();
+  sincronizarEfectivoVinculado(vinculoDiscord);
+
+  const firmaAuditoria = `${user.id}:${rangoVerificado}:${cargoVerificado}`;
+  if (registrarEvento && ultimoAuditoriaOAuthId !== firmaAuditoria) {
+    ultimoAuditoriaOAuthId = firmaAuditoria;
     registrarAuditoria("DISCORD_VINCULADO", `${discordTag} → ${rangoVerificado} / ${cargoVerificado}`);
     guardarEstado(false);
+  }
+}
+
+async function verificarSesionSupabaseDiscord() {
+  try {
+    const errorCallback = leerErrorCallbackUrl();
+    if (errorCallback) {
+      estadoValidacionCodigo = {
+        tipo: "error",
+        mensaje: `Error de Discord OAuth: ${errorCallback}`
+      };
+    }
+    const { data, error } = await supabase.auth.getSession();
+    if (error) {
+      estadoValidacionCodigo = { tipo: "error", mensaje: `Sesión Supabase: ${error.message}` };
+      return;
+    }
+    await procesarSesionSupabase(data?.session, { registrarEvento: Boolean(data?.session?.user) });
+    limpiarParametrosCallbackEnUrl();
   } catch (err) {
     console.warn("Verificación Discord:", err);
   }
 }
+
+// Listener oficial de cambios de sesión (PKCE callback, refresh, sign out)
+supabase.auth.onAuthStateChange((event, session) => {
+  if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "USER_UPDATED") {
+    estadoValidacionCodigo = {
+      tipo: "ok",
+      mensaje: session?.user
+        ? `Sesión activa con Discord (${session.user.user_metadata?.full_name || session.user.user_metadata?.user_name || "Operador"}).`
+        : ""
+    };
+    procesarSesionSupabase(session, { registrarEvento: event === "SIGNED_IN" })
+      .then(() => {
+        limpiarParametrosCallbackEnUrl();
+        programarRender(10);
+      });
+  } else if (event === "SIGNED_OUT") {
+    if (vinculoDiscord.metodoVinculo !== "codigo_bot") {
+      vinculoDiscord = {
+        vinculado: false,
+        discordId: "",
+        discordTag: "",
+        username: "",
+        roles: [],
+        rangoVerificado: "Recluta",
+        cargoVerificado: "Operador",
+        verificadoEnServidor: false,
+        metodoVinculo: ""
+      };
+      guardarVinculoLocal();
+      programarRender(10);
+    }
+  }
+});
 
 function desvincularDiscord() {
   vinculoDiscord = {
@@ -711,6 +815,7 @@ function desvincularDiscord() {
     verificadoEnServidor: false,
     metodoVinculo: ""
   };
+  ultimoAuditoriaOAuthId = "";
   estadoValidacionCodigo = { tipo: "", mensaje: "" };
   guardarVinculoLocal();
   supabase.auth.signOut().catch(() => {});
