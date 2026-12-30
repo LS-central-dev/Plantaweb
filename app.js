@@ -4,6 +4,7 @@ import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 const SUPABASE_URL = "https://vjnwmjssieootdzkqrdw.supabase.co";
 const SUPABASE_KEY = "sb_publishable_x9aw1wpAG6FzUNMDDfZiCw_Ez4CvCAK";
 const TABLA_ESTADO = "estado_app";
+const TABLA_MIEMBROS = "miembros_clan";
 const TABLA_CODIGOS_DISCORD = "codigos_vinculacion_discord";
 const ID_REGISTRO = "principal";
 
@@ -430,6 +431,167 @@ let pendienteForzarRemoto = false;
 let timerRender = null;
 let ultimoAuditoriaOAuthId = "";
 let canalRealtimeEstado = null;
+let canalRealtimeMiembros = null;
+
+// Mapa en memoria indexado por discord_id para acceso rápido y sincronización por fila
+const mapaMiembrosPorDiscordId = new Map();
+
+function obtenerClaveDiscordMiembro(ef) {
+  if (ef?.discordId) return String(ef.discordId).trim();
+  const base = normalizarClave(ef?.discordTag) || normalizarClave(ef?.nombre) || ef?.id || `local-${Date.now()}`;
+  return `sin-id:${base}`;
+}
+
+function filaSQLAMiembro(row) {
+  const extra = row?.datos_extra && typeof row.datos_extra === "object" ? row.datos_extra : {};
+  const discordId = String(row?.discord_id || extra.discordId || "").trim();
+  return {
+    id: extra.id || (discordId ? `p-${discordId}` : `p-${Math.random().toString(36).slice(2, 8)}`),
+    nombre: row?.nombre ?? extra.nombre ?? "Operador",
+    nickJuego: row?.nick_juego ?? extra.nickJuego ?? "",
+    discordTag: row?.discord_tag ?? extra.discordTag ?? row?.nombre ?? "",
+    usernameDiscord: row?.username_discord ?? extra.usernameDiscord ?? "",
+    discordId,
+    nivelJuego: Number(row?.nivel_juego ?? extra.nivelJuego ?? 1),
+    cargo: row?.cargo ?? extra.cargo ?? derivarCargoPorRango(row?.rango || "Recluta"),
+    rango: row?.rango ?? extra.rango ?? "Recluta",
+    division: row?.division ?? extra.division ?? "General",
+    estado: row?.estado_operativo ?? extra.estado ?? "Activo",
+    esFE: Boolean(row?.es_fe ?? extra.esFE ?? false),
+    excepcionFE: Boolean(extra.excepcionFE ?? false),
+    merito: Number(row?.merito ?? extra.merito ?? 0),
+    entrenamientosRealizados: Number(row?.entrenamientos_realizados ?? extra.entrenamientosRealizados ?? 0),
+    altaEn: typeof extra.altaEn === "number" ? extra.altaEn : Date.now(),
+    claveDiaEntreno: extra.claveDiaEntreno || claveHoy(),
+    entrenosHoy: Number(extra.entrenosHoy ?? 0),
+    claveDiaCurso: extra.claveDiaCurso || claveHoy(),
+    cursosHoy: Number(extra.cursosHoy ?? 0),
+    pupiloId: extra.pupiloId || "",
+    recomendacion: extra.recomendacion || "Sin recomendar",
+    instructorRec: extra.instructorRec || "",
+    cursosAprobados: Array.isArray(extra.cursosAprobados) ? extra.cursosAprobados : [],
+    historial: Array.isArray(extra.historial) ? extra.historial : [],
+    sanciones: Array.isArray(extra.sanciones) ? extra.sanciones : [],
+    licencias: Array.isArray(extra.licencias) ? extra.licencias : [],
+    notificaciones: Array.isArray(extra.notificaciones) ? extra.notificaciones : []
+  };
+}
+
+function miembroAFilaSQL(ef) {
+  const discordId = obtenerClaveDiscordMiembro(ef);
+  return {
+    discord_id: discordId,
+    nombre: String(ef.nombre || "Operador"),
+    discord_tag: String(ef.discordTag || ef.nombre || ""),
+    username_discord: String(ef.usernameDiscord || ""),
+    nick_juego: String(ef.nickJuego || ""),
+    nivel_juego: Math.max(1, Math.min(100, Number(ef.nivelJuego) || 1)),
+    rango: String(ef.rango || "Recluta"),
+    cargo: String(ef.cargo || derivarCargoPorRango(ef.rango || "Recluta")),
+    division: String(ef.division || "General"),
+    estado_operativo: String(ef.estado || "Activo"),
+    es_fe: Boolean(ef.esFE),
+    merito: Math.max(0, Math.round(Number(ef.merito) || 0)),
+    entrenamientos_realizados: Math.max(0, Math.round(Number(ef.entrenamientosRealizados) || 0)),
+    datos_extra: {
+      id: ef.id,
+      discordId: ef.discordId || "",
+      excepcionFE: Boolean(ef.excepcionFE),
+      altaEn: ef.altaEn,
+      claveDiaEntreno: ef.claveDiaEntreno,
+      entrenosHoy: ef.entrenosHoy,
+      claveDiaCurso: ef.claveDiaCurso,
+      cursosHoy: ef.cursosHoy,
+      pupiloId: ef.pupiloId || "",
+      recomendacion: ef.recomendacion || "Sin recomendar",
+      instructorRec: ef.instructorRec || "",
+      cursosAprobados: ef.cursosAprobados || [],
+      historial: ef.historial || [],
+      sanciones: ef.sanciones || [],
+      licencias: ef.licencias || [],
+      notificaciones: ef.notificaciones || []
+    },
+    actualizado_en: new Date().toISOString()
+  };
+}
+
+function reconstruirMapaDesdePersonal() {
+  mapaMiembrosPorDiscordId.clear();
+  for (const ef of estado.personal || []) {
+    mapaMiembrosPorDiscordId.set(obtenerClaveDiscordMiembro(ef), ef);
+  }
+}
+
+async function upsertMiembroEnSQL(ef) {
+  if (!ef) return;
+  const fila = miembroAFilaSQL(ef);
+  mapaMiembrosPorDiscordId.set(fila.discord_id, ef);
+  try {
+    const { error } = await supabase
+      .from(TABLA_MIEMBROS)
+      .upsert(fila, { onConflict: "discord_id" });
+    if (error) console.warn("Supabase miembros_clan upsert:", error.message);
+  } catch (err) {
+    console.warn("Supabase miembros_clan upsert (red):", err);
+  }
+}
+
+async function eliminarMiembroEnSQL(ef) {
+  if (!ef) return;
+  const clave = obtenerClaveDiscordMiembro(ef);
+  mapaMiembrosPorDiscordId.delete(clave);
+  try {
+    const { error } = await supabase
+      .from(TABLA_MIEMBROS)
+      .delete()
+      .eq("discord_id", clave);
+    if (error) console.warn("Supabase miembros_clan delete:", error.message);
+  } catch (err) {
+    console.warn("Supabase miembros_clan delete (red):", err);
+  }
+}
+
+async function sincronizarTodosLosMiembrosEnSQL(lista = estado.personal) {
+  if (!Array.isArray(lista) || !lista.length) return;
+  const filas = lista.map(miembroAFilaSQL);
+  for (const ef of lista) {
+    mapaMiembrosPorDiscordId.set(obtenerClaveDiscordMiembro(ef), ef);
+  }
+  try {
+    const { error } = await supabase
+      .from(TABLA_MIEMBROS)
+      .upsert(filas, { onConflict: "discord_id" });
+    if (error) console.warn("Supabase miembros_clan batch upsert:", error.message);
+  } catch (err) {
+    console.warn("Supabase miembros_clan batch upsert (red):", err);
+  }
+}
+
+async function cargarMiembrosDesdeSQL() {
+  try {
+    const { data, error } = await supabase
+      .from(TABLA_MIEMBROS)
+      .select("*")
+      .order("nombre", { ascending: true });
+    if (error) {
+      console.warn("Supabase miembros_clan leer:", error.message);
+      return false;
+    }
+    if (!Array.isArray(data) || !data.length) return false;
+
+    const filasConvertidas = data.map(filaSQLAMiembro);
+    estado.personal = fusionarPersonal(filasConvertidas, estado.personal);
+    deduplicarPersonal();
+    reconstruirMapaDesdePersonal();
+    try {
+      localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
+    } catch {}
+    return true;
+  } catch (err) {
+    console.warn("Supabase miembros_clan leer (red):", err);
+    return false;
+  }
+}
 
 function tieneFocoEnFormulario() {
   const active = document.activeElement;
@@ -565,6 +727,9 @@ function obtenerCargoEfectivo() {
 }
 
 function buscarEfectivoPorIdentidad({ discordId = "", discordTag = "", username = "" } = {}) {
+  if (discordId && mapaMiembrosPorDiscordId.has(String(discordId).trim())) {
+    return mapaMiembrosPorDiscordId.get(String(discordId).trim());
+  }
   if (discordId) {
     const porId = estado.personal.find((p) => p.discordId && String(p.discordId) === String(discordId));
     if (porId) return porId;
@@ -612,7 +777,10 @@ function deduplicarListaPorClave(lista = [], getClave) {
 }
 
 function deduplicarPersonal() {
-  if (!Array.isArray(estado.personal) || estado.personal.length < 2) return;
+  if (!Array.isArray(estado.personal) || estado.personal.length < 2) {
+    reconstruirMapaDesdePersonal();
+    return;
+  }
   const mapa = new Map();
   const resultado = [];
 
@@ -667,6 +835,7 @@ function deduplicarPersonal() {
     }
   }
   estado.personal = resultado;
+  reconstruirMapaDesdePersonal();
 }
 
 function fusionarPersonal(listaA = [], listaB = []) {
@@ -728,7 +897,7 @@ function fusionarPersonal(listaA = [], listaB = []) {
 }
 
 function asegurarFichaVinculada(vinculo) {
-  if (!vinculo?.vinculado) return;
+  if (!vinculo?.vinculado) return null;
   deduplicarPersonal();
   let ef = buscarEfectivoPorIdentidad({
     discordId: vinculo.discordId,
@@ -792,6 +961,8 @@ function asegurarFichaVinculada(vinculo) {
       ef.cargo = vinculo.cargoVerificado;
     }
   }
+  reconstruirMapaDesdePersonal();
+  return ef;
 }
 
 function obtenerRedirectLimpio() {
@@ -874,12 +1045,12 @@ function aplicarVinculoDesdeRegistro(datos) {
   };
 
   guardarVinculoLocal();
-  asegurarFichaVinculada(vinculoDiscord);
+  const ficha = asegurarFichaVinculada(vinculoDiscord);
   registrarAuditoria(
     "DISCORD_CODIGO_VALIDADO",
     `${discordTag} (@${username}) → ${rangoVerificado} / ${cargoVerificado}`
   );
-  guardarEstado(true);
+  guardarEstado(true, false, ficha ? [ficha] : []);
 }
 
 async function validarCodigoVinculacionDiscord(codigoRaw) {
@@ -1047,7 +1218,7 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
   };
 
   guardarVinculoLocal();
-  asegurarFichaVinculada(vinculoDiscord);
+  const ficha = asegurarFichaVinculada(vinculoDiscord);
 
   const firmaAuditoria = `${user.id}:${apodoFinal}:${rangoVerificado}:${cargoVerificado}`;
   if (registrarEvento && ultimoAuditoriaOAuthId !== firmaAuditoria) {
@@ -1056,7 +1227,7 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
       "DISCORD_VINCULADO",
       `${apodoFinal} (@${username}) → ${rangoVerificado} / ${cargoVerificado}`
     );
-    guardarEstado(true);
+    guardarEstado(true, false, ficha ? [ficha] : []);
   }
 }
 
@@ -1196,6 +1367,7 @@ function cargarEstado() {
 }
 
 const estado = cargarEstado();
+reconstruirMapaDesdePersonal();
 cargarVinculoLocal();
 
 async function obtenerVersionRemotaActual() {
@@ -1215,7 +1387,7 @@ async function obtenerVersionRemotaActual() {
   }
 }
 
-async function sincronizarSupabaseGuardar(forzarRemoto = false) {
+async function sincronizarSupabaseGuardar(forzarRemoto = false, miembrosAfectados = []) {
   if (guardandoSupabase) {
     pendienteGuardarSupabase = true;
     pendienteForzarRemoto = pendienteForzarRemoto || forzarRemoto;
@@ -1223,6 +1395,10 @@ async function sincronizarSupabaseGuardar(forzarRemoto = false) {
   }
   guardandoSupabase = true;
   try {
+    if (Array.isArray(miembrosAfectados) && miembrosAfectados.length) {
+      await sincronizarTodosLosMiembrosEnSQL(miembrosAfectados);
+    }
+
     const remoto = await obtenerVersionRemotaActual();
     if (forzarRemoto) {
       estado.resetEpoch = Math.max(Number(estado.resetEpoch) || 0, remoto.resetEpoch) + 1;
@@ -1231,12 +1407,24 @@ async function sincronizarSupabaseGuardar(forzarRemoto = false) {
       estado.version = Math.max(Number(estado.version) || 0, remoto.version) + 1;
     }
 
+    // estado_app conserva metadata compartida sin duplicar el array masivo de personal
+    const snapshotCompartido = {
+      version: estado.version,
+      resetEpoch: estado.resetEpoch,
+      cursos: estado.cursos,
+      escalaRangos: estado.escalaRangos,
+      docencia: estado.docencia,
+      auditoria: estado.auditoria,
+      vistaLegajo: estado.vistaLegajo,
+      personal: []
+    };
+
     const { error } = await supabase
       .from(TABLA_ESTADO)
       .upsert(
         {
           id: ID_REGISTRO,
-          datos: estado,
+          datos: snapshotCompartido,
           actualizado_en: new Date().toISOString()
         },
         { onConflict: "id" }
@@ -1257,7 +1445,7 @@ async function sincronizarSupabaseGuardar(forzarRemoto = false) {
   }
 }
 
-function guardarEstado(sincronizarRemoto = true, forzarRemoto = false) {
+function guardarEstado(sincronizarRemoto = true, forzarRemoto = false, miembrosAfectados = []) {
   deduplicarPersonal();
   try {
     localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
@@ -1265,7 +1453,7 @@ function guardarEstado(sincronizarRemoto = true, forzarRemoto = false) {
     // ignorar
   }
   if (sincronizarRemoto) {
-    sincronizarSupabaseGuardar(forzarRemoto);
+    sincronizarSupabaseGuardar(forzarRemoto, miembrosAfectados);
   }
 }
 
@@ -1285,10 +1473,8 @@ function aplicarDatosRemotosSiSonMasNuevos(datosRemotos) {
     version: Math.max(Number(estado.version) || 0, Number(normalizado.version) || 0)
   });
 
-  if (typeof deduplicarPersonal === "function") {
-    deduplicarPersonal();
-  }
-  if (typeof asegurarFichaVinculada === "function" && typeof vinculoDiscord !== "undefined") {
+  deduplicarPersonal();
+  if (vinculoDiscord?.vinculado) {
     asegurarFichaVinculada(vinculoDiscord);
   }
 
@@ -1311,39 +1497,86 @@ async function cargarEstadoDesdeSupabase() {
 
     if (error) {
       console.warn("Supabase leer:", error.message);
-      return;
-    }
-    if (data?.datos && aplicarDatosRemotosSiSonMasNuevos(data.datos)) {
-      programarRender(10);
+    } else if (data?.datos) {
+      aplicarDatosRemotosSiSonMasNuevos(data.datos);
     }
   } catch (err) {
     console.warn("Supabase leer (red):", err);
   }
+
+  const cargoSQL = await cargarMiembrosDesdeSQL();
+  if (!cargoSQL && Array.isArray(estado.personal) && estado.personal.length) {
+    // Migración inicial automática si miembros_clan estaba vacía
+    await sincronizarTodosLosMiembrosEnSQL(estado.personal);
+  }
+  programarRender(10);
 }
 
 function suscribirRealtimeEstado() {
-  if (canalRealtimeEstado) return;
-  try {
-    canalRealtimeEstado = supabase
-      .channel(`ls-estado-${ID_REGISTRO}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: TABLA_ESTADO,
-          filter: `id=eq.${ID_REGISTRO}`
-        },
-        (payload) => {
-          if (guardandoSupabase) return;
-          if (aplicarDatosRemotosSiSonMasNuevos(payload?.new?.datos)) {
+  if (!canalRealtimeEstado) {
+    try {
+      canalRealtimeEstado = supabase
+        .channel(`ls-estado-${ID_REGISTRO}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: TABLA_ESTADO,
+            filter: `id=eq.${ID_REGISTRO}`
+          },
+          (payload) => {
+            if (guardandoSupabase) return;
+            if (aplicarDatosRemotosSiSonMasNuevos(payload?.new?.datos)) {
+              programarRender(40);
+            }
+          }
+        )
+        .subscribe();
+    } catch (err) {
+      console.warn("Realtime estado_app no disponible:", err);
+    }
+  }
+
+  if (!canalRealtimeMiembros) {
+    try {
+      canalRealtimeMiembros = supabase
+        .channel("public:miembros_clan")
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: TABLA_MIEMBROS
+          },
+          (payload) => {
+            if (guardandoSupabase) return;
+            const tipo = payload?.eventType;
+            if (tipo === "DELETE") {
+              const viejoId = String(payload?.old?.discord_id || "");
+              if (viejoId) {
+                mapaMiembrosPorDiscordId.delete(viejoId);
+                estado.personal = estado.personal.filter(
+                  (p) => obtenerClaveDiscordMiembro(p) !== viejoId
+                );
+              }
+            } else if (payload?.new) {
+              const miembroRemoto = filaSQLAMiembro(payload.new);
+              const clave = obtenerClaveDiscordMiembro(miembroRemoto);
+              mapaMiembrosPorDiscordId.set(clave, miembroRemoto);
+              estado.personal = fusionarPersonal([miembroRemoto], estado.personal);
+              deduplicarPersonal();
+            }
+            try {
+              localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
+            } catch {}
             programarRender(40);
           }
-        }
-      )
-      .subscribe();
-  } catch (err) {
-    console.warn("Realtime no disponible:", err);
+        )
+        .subscribe();
+    } catch (err) {
+      console.warn("Realtime miembros_clan no disponible:", err);
+    }
   }
 }
 
@@ -1923,7 +2156,7 @@ function renderizarPersonal() {
       if (nuevo === null) return;
       ef.nickJuego = nuevo.trim();
       registrarAuditoria("NICK", `${ef.nombre} → "${ef.nickJuego || "sin asignar"}".`);
-      guardarEstado();
+      guardarEstado(true, false, [ef]);
       renderizarTodo();
     });
   });
@@ -1938,7 +2171,7 @@ function renderizarPersonal() {
       ef.nivelJuego = Math.max(1, Math.min(100, Math.round(Number(raw))));
       sincronizarVacanteFE(ef);
       registrarAuditoria("NIVEL", `${ef.nombre} → Nv. ${ef.nivelJuego}.`);
-      guardarEstado();
+      guardarEstado(true, false, [ef]);
       renderizarTodo();
     });
   });
@@ -1981,7 +2214,7 @@ function renderizarPersonal() {
         estadoPostulacion: "aceptada"
       });
       registrarAuditoria("FE_ALTA", `${ef.nombre} recibió el título Fuerzas Especiales (doble conf.).`);
-      guardarEstado();
+      guardarEstado(true, false, [ef]);
       renderizarTodo();
     });
   });
@@ -2019,7 +2252,7 @@ function renderizarPersonal() {
         estadoPostulacion: "cerrada"
       });
       registrarAuditoria("FE_BAJA", `${ef.nombre} dado de baja de FE (${motivo.trim() || "sin motivo"}).`);
-      guardarEstado();
+      guardarEstado(true, false, [ef]);
       renderizarTodo();
     });
   });
@@ -2046,8 +2279,9 @@ function renderizarPersonal() {
       if (tipoBaja === null) return;
       desarmarAcciones();
       estado.personal.splice(idx, 1);
+      eliminarMiembroEnSQL(ef);
       registrarAuditoria("BAJA", `${tipoBaja.trim().toUpperCase() || "BAJA"}: ${ef.nombre} (${ef.rango}).`);
-      guardarEstado();
+      guardarEstado(true, false, []);
       renderizarTodo();
     });
   });
@@ -2334,6 +2568,7 @@ function renderizarDocencia() {
       doc.meritoAprobado = aprobado;
       doc.revisadoPor = rangoActual;
 
+      const afectados = [];
       const inst =
         (doc.instructorId && estado.personal.find((p) => p.id === doc.instructorId)) ||
         estado.personal.find((p) => normalizarClave(p.nombre) === normalizarClave(doc.instructorNombre));
@@ -2344,6 +2579,7 @@ function renderizarDocencia() {
           fecha: new Date().toLocaleDateString("es-AR"),
           detalle: `Docencia "${doc.tema}": +${aprobado}`
         });
+        afectados.push(inst);
       }
       doc.participantes.forEach((part) => {
         const ef =
@@ -2361,10 +2597,11 @@ function renderizarDocencia() {
           fecha: new Date().toLocaleDateString("es-AR"),
           detalle: `Informe "${doc.tema}": +${pts}`
         });
+        afectados.push(ef);
       });
 
       registrarAuditoria("DOCENCIA_APROBADA", `${doc.instructorNombre} +${aprobado} (${doc.tema}).`);
-      guardarEstado();
+      guardarEstado(true, false, afectados);
       renderizarTodo();
     });
   });
@@ -2422,7 +2659,7 @@ function renderizarLicencias() {
       lic.renovaciones += 1;
       ef.estado = `Licencia (${lic.motivo})`;
       registrarAuditoria("LICENCIA_RENOVADA", `${ef.nombre} +${dias}d.`);
-      guardarEstado();
+      guardarEstado(true, false, [ef]);
       renderizarTodo();
     });
   });
@@ -2572,7 +2809,7 @@ function renderizarLegajo() {
     cont.querySelectorAll("[data-notif-leer]").forEach((btn) => {
       btn.addEventListener("click", () => {
         ef.notificaciones[Number(btn.dataset.notifLeer)].leida = true;
-        guardarEstado();
+        guardarEstado(true, false, [ef]);
         renderizarTodo();
       });
     });
@@ -2585,7 +2822,7 @@ function renderizarLegajo() {
         n.leida = true;
         n.estadoPostulacion = "aceptada";
         registrarAuditoria("FE_ALTA", `${ef.nombre} aceptó FE.`);
-        guardarEstado();
+        guardarEstado(true, false, [ef]);
         renderizarTodo();
       });
     });
@@ -2757,8 +2994,9 @@ formPersonal?.addEventListener("submit", (e) => {
   };
   sincronizarVacanteFE(nuevo);
   estado.personal.unshift(nuevo);
+  reconstruirMapaDesdePersonal();
   registrarAuditoria("ALTA", `${nombre} (${rango} · ${cargo}) dado de alta.`);
-  guardarEstado();
+  guardarEstado(true, false, [nuevo]);
   renderizarTodo();
   limpiarFormulario(formPersonal, {
     "personal-nivel": 1,
@@ -2816,7 +3054,7 @@ formAcreditar?.addEventListener("submit", (e) => {
     detalle: `Curso ${cu.titulo} (+${cu.bono}) por ${usuario.apodo}`
   });
   registrarAuditoria("CURSO_APROBADO", `${usuario.apodo} acreditó ${cu.titulo} a ${ef.nombre} (+${cu.bono}).`);
-  guardarEstado();
+  guardarEstado(true, false, [ef]);
   renderizarTodo();
 });
 
@@ -2827,7 +3065,7 @@ document.getElementById("ascenso-pupilo")?.addEventListener("change", (e) => {
   const ef = estado.personal[Number(document.getElementById("prog-efectivo").value)];
   if (!ef) return;
   ef.pupiloId = e.currentTarget.value;
-  guardarEstado();
+  guardarEstado(true, false, [ef]);
   renderizarProgresion();
 });
 document.getElementById("btn-guardar-rec")?.addEventListener("click", () => {
@@ -2837,7 +3075,7 @@ document.getElementById("btn-guardar-rec")?.addEventListener("click", () => {
   ef.recomendacion = document.getElementById("prog-recomendacion").value;
   ef.instructorRec = document.getElementById("prog-instructor-nombre").value.trim();
   registrarAuditoria("RECOMENDACION", `${ef.nombre}: ${ef.recomendacion}.`);
-  guardarEstado();
+  guardarEstado(true, false, [ef]);
   renderizarProgresion();
 });
 document.getElementById("btn-ascender")?.addEventListener("click", () => {
@@ -2862,7 +3100,7 @@ document.getElementById("btn-ascender")?.addEventListener("click", () => {
   });
   sincronizarVacanteFE(ef);
   registrarAuditoria("ASCENSO", `${ef.nombre}: ${ant} → ${ef.rango}.`);
-  guardarEstado();
+  guardarEstado(true, false, [ef]);
   renderizarTodo();
 });
 
@@ -2933,7 +3171,7 @@ formLicencia?.addEventListener("submit", (e) => {
   });
   ef.estado = `Licencia (${motivo})`;
   registrarAuditoria("LICENCIA_ALTA", `${ef.nombre} ${dias}d.`);
-  guardarEstado();
+  guardarEstado(true, false, [ef]);
   renderizarTodo();
   limpiarFormulario(formLicencia, { "lic-dias": 7 });
 });
@@ -3002,7 +3240,7 @@ formSancion?.addEventListener("submit", (e) => {
   });
   registrarAuditoria("SANCION", `${tipo} a ${ef.nombre} (-${descuento}).`);
   estado.vistaLegajo = "sanciones";
-  guardarEstado();
+  guardarEstado(true, false, [ef]);
   renderizarTodo();
   limpiarFormulario(formSancion, { "sancion-merito": 0, "sancion-dias": 0 });
 });
@@ -3032,7 +3270,7 @@ document.getElementById("btn-importar-json")?.addEventListener("click", () => {
     const normalizado = normalizarEstadoObjeto(parsed);
     Object.assign(estado, normalizado);
     deduplicarPersonal();
-    guardarEstado(true, true);
+    guardarEstado(true, true, estado.personal);
     renderizarTodo();
   } catch {
     window.alert("El JSON pegado no es válido.");
@@ -3045,7 +3283,8 @@ document.getElementById("btn-restablecer")?.addEventListener("click", () => {
   localStorage.removeItem(CLAVE_ESTADO);
   localStorage.removeItem(CLAVE_VINCULO_DISCORD);
   Object.assign(estado, clonarEstadoInicial());
-  guardarEstado(true, true);
+  reconstruirMapaDesdePersonal();
+  guardarEstado(true, true, []);
   filasDocencia = [{ filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false }];
   activarSeccion("inicio");
   renderizarTodo();
