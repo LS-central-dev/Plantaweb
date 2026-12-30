@@ -415,8 +415,11 @@ let providerTokenActual = "";
 let estadoValidacionCodigo = { tipo: "", mensaje: "" };
 let validandoCodigo = false;
 let reverificandoRoles = false;
-let indiceBajaArmado = null;
-let timerBajaArmado = null;
+
+// Doble confirmación para bajas y cambios de título FE
+let accionArmada = null; // { tipo: "baja" | "fe_alta" | "fe_baja", idx: number, paso: 1 | 2 }
+let timerAccionArmada = null;
+
 let seccionActual = "inicio";
 let filasDocencia = [
   { filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false }
@@ -730,9 +733,7 @@ function asegurarFichaVinculada(vinculo) {
       ef.rango = vinculo.rangoVerificado;
       ef.cargo = vinculo.cargoVerificado;
     }
-    if (vinculo.rangoVerificado === "General" || vinculo.rangoVerificado === "Comandante") {
-      ef.esFE = true;
-    }
+    // NO forzar ef.esFE = true en re-sincronizaciones: el título FE se gestiona aparte.
   }
 }
 
@@ -1076,12 +1077,34 @@ function desvincularDiscord() {
   renderizarTodo();
 }
 
-function desarmarBaja() {
-  indiceBajaArmado = null;
-  if (timerBajaArmado) {
-    clearTimeout(timerBajaArmado);
-    timerBajaArmado = null;
+function desarmarAcciones() {
+  accionArmada = null;
+  if (timerAccionArmada) {
+    clearTimeout(timerAccionArmada);
+    timerAccionArmada = null;
   }
+}
+
+function armarAccion(tipo, idx) {
+  if (timerAccionArmada) {
+    clearTimeout(timerAccionArmada);
+    timerAccionArmada = null;
+  }
+  if (
+    accionArmada &&
+    accionArmada.tipo === tipo &&
+    accionArmada.idx === idx &&
+    accionArmada.paso === 1
+  ) {
+    accionArmada = { tipo, idx, paso: 2 };
+  } else {
+    accionArmada = { tipo, idx, paso: 1 };
+  }
+  timerAccionArmada = setTimeout(() => {
+    desarmarAcciones();
+    renderizarPersonal();
+  }, 7000);
+  renderizarPersonal();
 }
 
 function clonarEstadoInicial() {
@@ -1276,6 +1299,7 @@ function registrarAuditoria(accion, detalle) {
 const tienePermisoMandoLocal = (r) => tieneSesionActiva() && RANGOS_MANDO_ADMIN.has(r);
 const puedeRevisarDocencia = (r) => tieneSesionActiva() && RANGOS_REVISA_DOCENCIA.has(r);
 const puedeDarBajaLocal = (r) => tieneSesionActiva() && RANGOS_BAJA_PERMITIDOS.has(r);
+const puedeGestionarTituloFE = (r) => tieneSesionActiva() && r === "General";
 const indiceRango = (n) => estado.escalaRangos.findIndex((r) => r.nombre === n);
 const obtenerInfoRango = (n) => estado.escalaRangos.find((r) => r.nombre === n) || ESCALA_RANGOS_BASE[0];
 const rangoPermitidoEnMenu = (actual, minR) => {
@@ -1402,7 +1426,7 @@ btnCerrarDrawer?.addEventListener("click", cerrarDrawer);
 backdrop?.addEventListener("click", cerrarDrawer);
 
 function activarSeccion(sec) {
-  desarmarBaja();
+  desarmarAcciones();
   const rangoActual = obtenerRangoEfectivo();
   const permitida = SECCIONES_MENU.find(
     (s) => s.id === sec && rangoPermitidoEnMenu(rangoActual, s.minRango)
@@ -1691,6 +1715,63 @@ function renderizarInicio() {
   }
 }
 
+function renderBotonesDobleConfirmacion(idx, ef, puedeFE, puedeBaja) {
+  const esEstaAccion = (tipo) => accionArmada && accionArmada.tipo === tipo && accionArmada.idx === idx;
+  const pasoActual = accionArmada && accionArmada.idx === idx ? accionArmada.paso : 0;
+
+  let btnFE = "";
+  if (puedeFE) {
+    if (ef.esFE) {
+      if (esEstaAccion("fe_baja") && pasoActual === 1) {
+        btnFE = `
+          <button type="button" class="btn-borrar btn-confirmar-baja" data-confirmar-fe-baja-1="${idx}">Confirmar Baja FE (1/2)</button>
+          <button type="button" class="btn-editar" data-cancelar-accion="${idx}">Cancelar</button>
+        `;
+      } else if (esEstaAccion("fe_baja") && pasoActual === 2) {
+        btnFE = `
+          <button type="button" class="btn-borrar btn-confirmar-baja" data-confirmar-fe-baja-2="${idx}">Ejecutar Baja FE (2/2)</button>
+          <button type="button" class="btn-editar" data-cancelar-accion="${idx}">Cancelar</button>
+        `;
+      } else {
+        btnFE = `<button type="button" class="btn-borrar" data-fe-baja="${idx}">Baja FE</button>`;
+      }
+    } else {
+      if (esEstaAccion("fe_alta") && pasoActual === 1) {
+        btnFE = `
+          <button type="button" class="btn-dorado" data-confirmar-fe-alta-1="${idx}">Confirmar Ascenso FE (1/2)</button>
+          <button type="button" class="btn-editar" data-cancelar-accion="${idx}">Cancelar</button>
+        `;
+      } else if (esEstaAccion("fe_alta") && pasoActual === 2) {
+        btnFE = `
+          <button type="button" class="btn-dorado" data-confirmar-fe-alta-2="${idx}">Ejecutar Ascenso FE (2/2)</button>
+          <button type="button" class="btn-editar" data-cancelar-accion="${idx}">Cancelar</button>
+        `;
+      } else {
+        btnFE = `<button type="button" class="btn-dorado" data-fe-alta="${idx}">Ascender FE</button>`;
+      }
+    }
+  }
+
+  let btnBaja = "";
+  if (!puedeBaja) {
+    btnBaja = `<button type="button" class="btn-borrar" disabled title="Solo Comandante y General">Baja</button>`;
+  } else if (esEstaAccion("baja") && pasoActual === 1) {
+    btnBaja = `
+      <button type="button" class="btn-borrar btn-confirmar-baja" data-confirmar-baja-1="${idx}">Confirmar Baja (1/2)</button>
+      <button type="button" class="btn-editar" data-cancelar-accion="${idx}">Cancelar</button>
+    `;
+  } else if (esEstaAccion("baja") && pasoActual === 2) {
+    btnBaja = `
+      <button type="button" class="btn-borrar btn-confirmar-baja" data-confirmar-baja-2="${idx}">Expulsar Definitivo (2/2)</button>
+      <button type="button" class="btn-editar" data-cancelar-accion="${idx}">Cancelar</button>
+    `;
+  } else {
+    btnBaja = `<button type="button" class="btn-borrar" data-baja="${idx}">Baja</button>`;
+  }
+
+  return `${btnFE}${btnBaja}`;
+}
+
 function renderizarPersonal() {
   const cont = document.getElementById("lista-personal");
   const inpBuscar = document.getElementById("buscar-personal");
@@ -1702,6 +1783,7 @@ function renderizarPersonal() {
   const rangoActual = obtenerRangoEfectivo();
   const puedeAdmin = tienePermisoMandoLocal(rangoActual);
   const puedeBaja = puedeDarBajaLocal(rangoActual);
+  const puedeFE = puedeGestionarTituloFE(rangoActual);
   const ahora = Date.now();
 
   const lista = estado.personal
@@ -1728,19 +1810,15 @@ function renderizarPersonal() {
       const btnNivel = puedeAdmin
         ? `<button type="button" class="btn-editar" data-editar-nivel="${idx}">Nivel</button>`
         : `<button type="button" class="btn-editar" disabled title="Requiere Discord vinculado y Teniente+">Nivel</button>`;
-      const btnBaja = !puedeBaja
-        ? `<button type="button" class="btn-borrar" disabled title="Solo Comandante y General">Baja</button>`
-        : indiceBajaArmado === idx
-          ? `<button type="button" class="btn-borrar btn-confirmar-baja" data-confirmar-baja="${idx}">Confirmar baja</button>
-             <button type="button" class="btn-editar" data-cancelar-baja="${idx}">Cancelar</button>`
-          : `<button type="button" class="btn-borrar" data-baja="${idx}">Baja</button>`;
+
+      const accionesConfirm = renderBotonesDobleConfirmacion(idx, ef, puedeFE, puedeBaja);
 
       return `
         <article class="item-card ${ef.esFE ? "item-card-fe" : ""}">
           <div class="item-header">
             <strong>${escaparHtml(ef.nombre)}</strong>
             <div class="item-acciones">
-              ${ef.esFE ? `<span class="badge-fe">Fuerzas Especiales</span>` : ""}
+              ${ef.esFE ? `<span class="badge-fe">Título: Fuerzas Especiales</span>` : `<span class="badge-pendiente">General</span>`}
               ${
                 ef.rango === "Recluta"
                   ? `<span class="badge-pendiente">Prueba: ${formatearRestante(ef.altaEn + DIAS_PRUEBA_RECLUTA * MS_DIA - ahora)}</span>`
@@ -1750,7 +1828,7 @@ function renderizarPersonal() {
               <button type="button" class="btn-editar" data-ver-legajo="${idx}">Ver perfil</button>
               <button type="button" class="btn-editar" data-editar-nick="${idx}">Nick</button>
               ${btnNivel}
-              ${btnBaja}
+              ${accionesConfirm}
             </div>
           </div>
           <p class="subtexto">${escaparHtml(ef.rango)} · ${escaparHtml(ef.cargo)} · Nv. ${ef.nivelJuego} · Mérito: ${ef.merito} · Sesiones hoy: ${ef.entrenosHoy}/${MAX_ENTRENAMIENTOS_DIA}</p>
@@ -1791,9 +1869,6 @@ function renderizarPersonal() {
       const raw = window.prompt(`Nivel (1-100) para ${ef.nombre}:`, String(ef.nivelJuego));
       if (raw === null || Number.isNaN(Number(raw))) return;
       ef.nivelJuego = Math.max(1, Math.min(100, Math.round(Number(raw))));
-      if (ef.esFE && !ef.excepcionFE && !validarFuerzasEspeciales(ef.rango, ef.nivelJuego, false).ok) {
-        ef.esFE = false;
-      }
       sincronizarVacanteFE(ef);
       registrarAuditoria("NIVEL", `${ef.nombre} → Nv. ${ef.nivelJuego}.`);
       guardarEstado();
@@ -1801,36 +1876,114 @@ function renderizarPersonal() {
     });
   });
 
+  // Cancelar cualquier acción armada
+  cont.querySelectorAll("[data-cancelar-accion]").forEach((b) => {
+    b.addEventListener("click", () => {
+      desarmarAcciones();
+      renderizarPersonal();
+    });
+  });
+
+  // Ascender FE (doble confirmación)
+  cont.querySelectorAll("[data-fe-alta]").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (!puedeGestionarTituloFE(obtenerRangoEfectivo())) return;
+      armarAccion("fe_alta", Number(b.dataset.feAlta));
+    });
+  });
+  cont.querySelectorAll("[data-confirmar-fe-alta-1]").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (!puedeGestionarTituloFE(obtenerRangoEfectivo())) return;
+      armarAccion("fe_alta", Number(b.dataset.confirmarFeAlta1));
+    });
+  });
+  cont.querySelectorAll("[data-confirmar-fe-alta-2]").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (!puedeGestionarTituloFE(obtenerRangoEfectivo())) return;
+      const idx = Number(b.dataset.confirmarFeAlta2);
+      const ef = estado.personal[idx];
+      if (!ef) return;
+      desarmarAcciones();
+      ef.esFE = true;
+      ef.excepcionFE = true;
+      ef.notificaciones.unshift({
+        id: `notif-${Date.now()}`,
+        tipo: "fe_alta",
+        titulo: "Título otorgado: Fuerzas Especiales",
+        mensaje: "El General te otorgó el título de Fuerzas Especiales.",
+        fecha: new Date().toLocaleDateString("es-AR"),
+        leida: false,
+        estadoPostulacion: "aceptada"
+      });
+      registrarAuditoria("FE_ALTA", `${ef.nombre} recibió el título Fuerzas Especiales (doble conf.).`);
+      guardarEstado();
+      renderizarTodo();
+    });
+  });
+
+  // Baja FE (doble confirmación)
+  cont.querySelectorAll("[data-fe-baja]").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (!puedeGestionarTituloFE(obtenerRangoEfectivo())) return;
+      armarAccion("fe_baja", Number(b.dataset.feBaja));
+    });
+  });
+  cont.querySelectorAll("[data-confirmar-fe-baja-1]").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (!puedeGestionarTituloFE(obtenerRangoEfectivo())) return;
+      armarAccion("fe_baja", Number(b.dataset.confirmarFeBaja1));
+    });
+  });
+  cont.querySelectorAll("[data-confirmar-fe-baja-2]").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (!puedeGestionarTituloFE(obtenerRangoEfectivo())) return;
+      const idx = Number(b.dataset.confirmarFeBaja2);
+      const ef = estado.personal[idx];
+      if (!ef) return;
+      const motivo = window.prompt(`Motivo de baja de Fuerzas Especiales para ${ef.nombre}:`, "Reasignación");
+      if (motivo === null) return;
+      desarmarAcciones();
+      ef.esFE = false;
+      ef.excepcionFE = false;
+      ef.notificaciones.unshift({
+        id: `notif-${Date.now()}`,
+        tipo: "fe_baja",
+        titulo: "Baja de Fuerzas Especiales",
+        mensaje: `Motivo: ${motivo.trim() || "Sin especificar"}.`,
+        fecha: new Date().toLocaleDateString("es-AR"),
+        leida: false,
+        estadoPostulacion: "cerrada"
+      });
+      registrarAuditoria("FE_BAJA", `${ef.nombre} dado de baja de FE (${motivo.trim() || "sin motivo"}).`);
+      guardarEstado();
+      renderizarTodo();
+    });
+  });
+
+  // Baja de operador (doble confirmación)
   cont.querySelectorAll("[data-baja]").forEach((b) => {
     b.addEventListener("click", () => {
       if (!puedeDarBajaLocal(obtenerRangoEfectivo())) return;
-      desarmarBaja();
-      indiceBajaArmado = Number(b.dataset.baja);
-      renderizarPersonal();
-      timerBajaArmado = setTimeout(() => {
-        desarmarBaja();
-        renderizarPersonal();
-      }, 5000);
+      armarAccion("baja", Number(b.dataset.baja));
     });
   });
-
-  cont.querySelectorAll("[data-cancelar-baja]").forEach((b) => {
-    b.addEventListener("click", () => {
-      desarmarBaja();
-      renderizarPersonal();
-    });
-  });
-
-  cont.querySelectorAll("[data-confirmar-baja]").forEach((b) => {
+  cont.querySelectorAll("[data-confirmar-baja-1]").forEach((b) => {
     b.addEventListener("click", () => {
       if (!puedeDarBajaLocal(obtenerRangoEfectivo())) return;
-      const idx = Number(b.dataset.confirmarBaja);
+      armarAccion("baja", Number(b.dataset.confirmarBaja1));
+    });
+  });
+  cont.querySelectorAll("[data-confirmar-baja-2]").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (!puedeDarBajaLocal(obtenerRangoEfectivo())) return;
+      const idx = Number(b.dataset.confirmarBaja2);
       const ef = estado.personal[idx];
       if (!ef) return;
-      const tipoBaja = window.prompt("Tipo de baja (voluntaria / expulsion):", "voluntaria") || "voluntaria";
-      desarmarBaja();
+      const tipoBaja = window.prompt("Tipo de baja (voluntaria / expulsion):", "expulsion");
+      if (tipoBaja === null) return;
+      desarmarAcciones();
       estado.personal.splice(idx, 1);
-      registrarAuditoria("BAJA", `${tipoBaja.toUpperCase()}: ${ef.nombre} (${ef.rango}).`);
+      registrarAuditoria("BAJA", `${tipoBaja.trim().toUpperCase() || "BAJA"}: ${ef.nombre} (${ef.rango}).`);
       guardarEstado();
       renderizarTodo();
     });
@@ -2270,7 +2423,7 @@ function renderizarLegajo() {
           <h3 class="perfil-nombre">${escaparHtml(ef.nombre)}</h3>
           <p class="perfil-sub">${escaparHtml(ef.rango)} · ${escaparHtml(infoRango.funcion)}</p>
           <div class="perfil-badges">
-            ${ef.esFE ? `<span class="badge-fe">Fuerzas Especiales</span>` : ""}
+            ${ef.esFE ? `<span class="badge-fe">Título: Fuerzas Especiales</span>` : `<span class="badge-pendiente">General</span>`}
             <span class="badge-ok">${escaparHtml(ef.rango)}</span>
             <span class="badge-pendiente">${escaparHtml(ef.cargo)}</span>
           </div>
@@ -2825,7 +2978,7 @@ document.getElementById("btn-importar-json")?.addEventListener("click", () => {
 
 document.getElementById("btn-restablecer")?.addEventListener("click", () => {
   if (!puedeDarBajaLocal(obtenerRangoEfectivo())) return window.alert("Solo Comandante y General.");
-  desarmarBaja();
+  desarmarAcciones();
   localStorage.removeItem(CLAVE_ESTADO);
   localStorage.removeItem(CLAVE_VINCULO_DISCORD);
   Object.assign(estado, clonarEstadoInicial());
