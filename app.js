@@ -1493,15 +1493,47 @@ function renderizarBannerVinculoDiscord() {
         <button type="button" class="btn-borrar" id="btn-desvincular-discord">Desvincular Discord</button>
       </div>
     `;
-    banner.querySelector("#btn-resync-discord")?.addEventListener("click", async () => {
-      const { data } = await supabase.auth.getSession();
-      if (data?.session) {
-        await procesarSesionSupabase(data.session, { registrarEvento: false });
-      } else {
-        await verificarSesionSupabaseDiscord();
-      }
-      renderizarTodo();
-    });
+    Banner.querySelector("#btn-resync-discord")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  estadoValidacionCodigo = { tipo: "info", mensaje: "Reverificando roles con Discord..." };
+  renderizarBannerVinculoDiscord();
+
+  try {
+    const { data, error } = await supabase.auth.refreshSession();
+    if (error) throw error;
+
+    if (data?.session) {
+      await procesarSesionSupabase(data.session, { registrarEvento: false });
+      estadoValidacionCodigo = {
+        tipo: vinculoDiscord.verificadoEnServidor ? "ok" : "error",
+        mensaje: vinculoDiscord.verificadoEnServidor
+          ? `Roles actualizados: ${obtenerRangoEfectivo()}.`
+          : "Sesión activa, pero el servidor no devolvió roles verificados."
+      };
+    } else if (vinculoDiscord.vinculado && vinculoDiscord.metodoVinculo === "codigo_bot") {
+      estadoValidacionCodigo = {
+        tipo: "info",
+        mensaje: "Vinculado por código de bot: pedí un código nuevo al bot si cambió tu rol."
+      };
+    } else {
+      estadoValidacionCodigo = {
+        tipo: "error",
+        mensaje: "No hay sesión OAuth activa. Tocá 'Vincular con Discord (OAuth)'."
+      };
+    }
+  } catch (err) {
+    console.error("Error al reverificar Discord:", err);
+    estadoValidacionCodigo = {
+      tipo: "error",
+      mensaje: `Error al reverificar: ${err?.message || "fallo de red"}`
+    };
+  } finally {
+    btn.disabled = false;
+    renderizarTodo();
+  }
+});
+
     banner.querySelector("#btn-desvincular-discord")?.addEventListener("click", desvincularDiscord);
   }
 }
