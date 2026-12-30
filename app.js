@@ -417,7 +417,7 @@ let validandoCodigo = false;
 let reverificandoRoles = false;
 
 // Doble confirmación para bajas y cambios de título FE
-let accionArmada = null; // { tipo: "baja" | "fe_alta" | "fe_baja", idx: number, paso: 1 | 2 }
+let accionArmada = null;
 let timerAccionArmada = null;
 
 let seccionActual = "inicio";
@@ -626,7 +626,7 @@ function deduplicarPersonal() {
       resultado.push(ef);
     } else {
       existente.discordId = existente.discordId || ef.discordId || "";
-      existente.discordTag = ef.discordTag || existente.discordTag || "";
+      existente.discordTag = existente.discordTag || ef.discordTag || "";
       existente.usernameDiscord = existente.usernameDiscord || ef.usernameDiscord || "";
       if (ef.discordTag && normalizarClave(ef.discordTag) !== normalizarClave(existente.usernameDiscord)) {
         existente.nombre = ef.discordTag;
@@ -667,6 +667,64 @@ function deduplicarPersonal() {
     }
   }
   estado.personal = resultado;
+}
+
+function fusionarPersonal(listaA = [], listaB = []) {
+  const mapa = new Map();
+  const out = [];
+
+  for (const ef of [...listaA, ...listaB]) {
+    if (!ef) continue;
+
+    const key = ef.discordId
+      ? `id:${String(ef.discordId)}`
+      : `name:${normalizarClave(ef.discordTag) || normalizarClave(ef.nombre) || ef.id}`;
+
+    const prev = mapa.get(key);
+    if (!prev) {
+      const copia = JSON.parse(JSON.stringify(ef));
+      mapa.set(key, copia);
+      out.push(copia);
+    } else {
+      prev.discordId = prev.discordId || ef.discordId || "";
+      prev.discordTag = prev.discordTag || ef.discordTag || "";
+      prev.usernameDiscord = prev.usernameDiscord || ef.usernameDiscord || "";
+      prev.nombre = ef.discordTag || prev.nombre || ef.nombre;
+      prev.nickJuego = prev.nickJuego || ef.nickJuego || "";
+      prev.nivelJuego = Math.max(Number(prev.nivelJuego || 1), Number(ef.nivelJuego || 1));
+      prev.merito = Math.max(Number(prev.merito || 0), Number(ef.merito || 0));
+      prev.entrenamientosRealizados = Math.max(
+        Number(prev.entrenamientosRealizados || 0),
+        Number(ef.entrenamientosRealizados || 0)
+      );
+      if (indiceRango(ef.rango) > indiceRango(prev.rango)) {
+        prev.rango = ef.rango;
+        prev.cargo = ef.cargo || derivarCargoPorRango(ef.rango);
+      }
+      prev.esFE = Boolean(prev.esFE || ef.esFE);
+      prev.cursosAprobados = Array.from(
+        new Set([...(prev.cursosAprobados || []), ...(ef.cursosAprobados || [])])
+      );
+      prev.historial = deduplicarListaPorClave(
+        [...(prev.historial || []), ...(ef.historial || [])],
+        (h) => h?.id || `${h?.fecha || ""}|${h?.detalle || ""}`
+      );
+      prev.sanciones = deduplicarListaPorClave(
+        [...(prev.sanciones || []), ...(ef.sanciones || [])],
+        (s) => s?.id || `${s?.acta || ""}|${s?.fecha || ""}|${s?.motivo || ""}`
+      );
+      prev.licencias = deduplicarListaPorClave(
+        [...(prev.licencias || []), ...(ef.licencias || [])],
+        (l) => l?.id || `${l?.acta || ""}|${l?.inicioEn || ""}|${l?.motivo || ""}`
+      );
+      prev.notificaciones = deduplicarListaPorClave(
+        [...(prev.notificaciones || []), ...(ef.notificaciones || [])],
+        (n) => n?.id || `${n?.tipo || ""}|${n?.fecha || ""}|${n?.titulo || ""}`
+      );
+    }
+  }
+
+  return out;
 }
 
 function asegurarFichaVinculada(vinculo) {
@@ -733,7 +791,6 @@ function asegurarFichaVinculada(vinculo) {
       ef.rango = vinculo.rangoVerificado;
       ef.cargo = vinculo.cargoVerificado;
     }
-    // NO forzar ef.esFE = true en re-sincronizaciones: el título FE se gestiona aparte.
   }
 }
 
@@ -1214,23 +1271,33 @@ function guardarEstado(sincronizarRemoto = true, forzarRemoto = false) {
 
 function aplicarDatosRemotosSiSonMasNuevos(datosRemotos) {
   if (!datosRemotos || typeof datosRemotos !== "object") return false;
+
   const normalizado = normalizarEstadoObjeto(datosRemotos);
   const epochRemoto = Number(normalizado.resetEpoch) || 0;
   const epochLocal = Number(estado.resetEpoch) || 0;
-  const verRemota = Number(normalizado.version) || 0;
-  const verLocal = Number(estado.version) || 0;
 
   if (epochRemoto < epochLocal) return false;
-  if (epochRemoto === epochLocal && verLocal > 0 && verRemota < verLocal) return false;
 
-  Object.assign(estado, normalizado);
-  deduplicarPersonal();
-  asegurarFichaVinculada(vinculoDiscord);
+  const personalFusionado = fusionarPersonal(estado.personal, normalizado.personal);
+
+  Object.assign(estado, normalizado, {
+    personal: personalFusionado,
+    version: Math.max(Number(estado.version) || 0, Number(normalizado.version) || 0)
+  });
+
+  if (typeof deduplicarPersonal === "function") {
+    deduplicarPersonal();
+  }
+  if (typeof asegurarFichaVinculada === "function" && typeof vinculoDiscord !== "undefined") {
+    asegurarFichaVinculada(vinculoDiscord);
+  }
+
   try {
     localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
   } catch {
-    // ignorar
+    // ignorar errores de almacenamiento local
   }
+
   return true;
 }
 
@@ -1876,7 +1943,6 @@ function renderizarPersonal() {
     });
   });
 
-  // Cancelar cualquier acción armada
   cont.querySelectorAll("[data-cancelar-accion]").forEach((b) => {
     b.addEventListener("click", () => {
       desarmarAcciones();
@@ -1884,7 +1950,6 @@ function renderizarPersonal() {
     });
   });
 
-  // Ascender FE (doble confirmación)
   cont.querySelectorAll("[data-fe-alta]").forEach((b) => {
     b.addEventListener("click", () => {
       if (!puedeGestionarTituloFE(obtenerRangoEfectivo())) return;
@@ -1921,7 +1986,6 @@ function renderizarPersonal() {
     });
   });
 
-  // Baja FE (doble confirmación)
   cont.querySelectorAll("[data-fe-baja]").forEach((b) => {
     b.addEventListener("click", () => {
       if (!puedeGestionarTituloFE(obtenerRangoEfectivo())) return;
@@ -1960,7 +2024,6 @@ function renderizarPersonal() {
     });
   });
 
-  // Baja de operador (doble confirmación)
   cont.querySelectorAll("[data-baja]").forEach((b) => {
     b.addEventListener("click", () => {
       if (!puedeDarBajaLocal(obtenerRangoEfectivo())) return;
