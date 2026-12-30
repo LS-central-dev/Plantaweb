@@ -301,9 +301,30 @@ function normalizarClave(texto) {
   return String(texto || "")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/#\d+$/, "")
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
+}
+
+function escaparHtml(texto) {
+  return String(texto ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function resolverApodoPrincipal(vinculo) {
+  if (!vinculo) return "Operador";
+  const apodo = String(
+    vinculo.discordTag ||
+      vinculo.apodo ||
+      vinculo.username ||
+      "Operador"
+  ).trim();
+  return apodo || "Operador";
 }
 
 function derivarCargoPorRango(rango) {
@@ -362,6 +383,7 @@ function formatearRestante(ms) {
 }
 
 const estadoInicial = {
+  version: 0,
   cursos: [
     { titulo: "CQB (Combate en espacios cerrados)", nivel: "Base · G.T.I.", categoria: "General", bono: 35 },
     { titulo: "Asalto urbano", nivel: "Intermedio · G.T.I.", categoria: "General", bono: 40 },
@@ -369,7 +391,6 @@ const estadoInicial = {
     { titulo: "Formaciones de convoy", nivel: "Operativo · Clan", categoria: "General", bono: 35 },
     { titulo: "Operador titular PvP", nivel: "Destacamento FE", categoria: "Fuerzas Especiales", bono: 50 }
   ],
-  // Padrón inicial limpio: las fichas se crean/vinculan al entrar
   personal: [],
   escalaRangos: ESCALA_RANGOS_BASE,
   docencia: [],
@@ -400,22 +421,40 @@ let filasDocencia = [
   { filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false }
 ];
 let guardandoSupabase = false;
+let pendienteGuardarSupabase = false;
 let timerRender = null;
 let ultimoAuditoriaOAuthId = "";
+let canalRealtimeEstado = null;
+
+function tieneFocoEnFormulario() {
+  const active = document.activeElement;
+  if (!active) return false;
+  return Boolean(
+    active.closest("form") ||
+      active.tagName === "INPUT" ||
+      active.tagName === "TEXTAREA" ||
+      active.tagName === "SELECT"
+  );
+}
 
 function programarRender(delay = 20) {
   if (timerRender) clearTimeout(timerRender);
   timerRender = setTimeout(() => {
     timerRender = null;
+    if (tieneFocoEnFormulario()) return;
     renderizarTodo();
   }, delay);
 }
 
 function obtenerUsuarioActual() {
   if (!vinculoDiscord.vinculado) return null;
+  const apodo = resolverApodoPrincipal(vinculoDiscord);
+  const usuario = String(vinculoDiscord.username || apodo).trim();
   return {
-    id: vinculoDiscord.discordId || vinculoDiscord.discordTag || vinculoDiscord.username || "discord-user",
-    nombre: vinculoDiscord.discordTag || vinculoDiscord.username || "Operador",
+    id: vinculoDiscord.discordId || normalizarClave(usuario) || "discord-user",
+    nombre: apodo,
+    apodo,
+    username: usuario,
     rango: vinculoDiscord.rangoVerificado || "Recluta",
     fuente: "discord"
   };
@@ -435,10 +474,15 @@ function puedeAcreditarCursos(usuario, alumno = null) {
     return { ok: false, motivo: "Solo rangos mayores a Teniente pueden acreditar cursos." };
   }
   if (alumno) {
-    const mismoId = String(alumno.id) === String(usuario.id);
-    const mismoDiscord = alumno.discordId && String(alumno.discordId) === String(usuario.id);
-    const mismoNombre = normalizarClave(alumno.nombre) === normalizarClave(usuario.nombre);
-    if (mismoId || mismoDiscord || mismoNombre) {
+    const mismoId =
+      vinculoDiscord.discordId &&
+      alumno.discordId &&
+      String(alumno.discordId) === String(vinculoDiscord.discordId);
+    const mismoNombre =
+      normalizarClave(alumno.nombre) &&
+      (normalizarClave(alumno.nombre) === normalizarClave(usuario.nombre) ||
+        normalizarClave(alumno.nombre) === normalizarClave(usuario.username));
+    if (mismoId || mismoNombre) {
       return { ok: false, motivo: "No podés auto-acreditarte un curso." };
     }
   }
@@ -450,8 +494,14 @@ function puedeVerPanelPrivado(usuario, perfilObjetivo) {
   const nivelUsuario = NIVEL_RANGO[usuario.rango] || 0;
   const esMandoSuperior = nivelUsuario >= (NIVEL_RANGO["Comandante"] || 12);
   const esPropietario =
-    (vinculoDiscord.discordId && perfilObjetivo.discordId === vinculoDiscord.discordId) ||
-    (usuario.nombre && normalizarClave(usuario.nombre) === normalizarClave(perfilObjetivo.nombre));
+    (vinculoDiscord.discordId &&
+      perfilObjetivo.discordId &&
+      String(perfilObjetivo.discordId) === String(vinculoDiscord.discordId)) ||
+    (normalizarClave(perfilObjetivo.nombre) &&
+      (normalizarClave(perfilObjetivo.nombre) === normalizarClave(usuario.nombre) ||
+        normalizarClave(perfilObjetivo.nombre) === normalizarClave(usuario.username))) ||
+    (normalizarClave(perfilObjetivo.discordTag) &&
+      normalizarClave(perfilObjetivo.discordTag) === normalizarClave(vinculoDiscord.discordTag));
   return esPropietario || esMandoSuperior;
 }
 
@@ -505,36 +555,112 @@ function obtenerCargoEfectivo() {
   return "Operador";
 }
 
+function buscarEfectivoPorIdentidad({ discordId = "", discordTag = "", username = "" } = {}) {
+  if (discordId) {
+    const porId = estado.personal.find((p) => p.discordId && String(p.discordId) === String(discordId));
+    if (porId) return porId;
+  }
+  const tagNorm = normalizarClave(discordTag);
+  if (tagNorm) {
+    const porTag = estado.personal.find(
+      (p) => normalizarClave(p.discordTag) === tagNorm || normalizarClave(p.nombre) === tagNorm
+    );
+    if (porTag) return porTag;
+  }
+  const userNorm = normalizarClave(username);
+  if (userNorm) {
+    const porNombre = estado.personal.find(
+      (p) =>
+        normalizarClave(p.nombre) === userNorm ||
+        normalizarClave(p.discordTag) === userNorm ||
+        normalizarClave(p.usernameDiscord) === userNorm
+    );
+    if (porNombre) return porNombre;
+  }
+  return null;
+}
+
 function obtenerEfectivoVinculado() {
   if (!vinculoDiscord.vinculado) return null;
-  const tagNorm = normalizarClave(vinculoDiscord.discordTag);
-  const userNorm = normalizarClave(vinculoDiscord.username);
-  return (
-    estado.personal.find(
-      (p) =>
-        (vinculoDiscord.discordId && p.discordId === vinculoDiscord.discordId) ||
-        (tagNorm && normalizarClave(p.discordTag) === tagNorm) ||
-        (userNorm && normalizarClave(p.nombre) === userNorm)
-    ) || null
-  );
+  return buscarEfectivoPorIdentidad({
+    discordId: vinculoDiscord.discordId,
+    discordTag: vinculoDiscord.discordTag,
+    username: vinculoDiscord.username
+  });
+}
+
+function deduplicarPersonal() {
+  if (!Array.isArray(estado.personal) || estado.personal.length < 2) return;
+  const mapa = new Map();
+  const resultado = [];
+
+  for (const ef of estado.personal) {
+    const key = ef.discordId
+      ? `id:${String(ef.discordId)}`
+      : `name:${normalizarClave(ef.discordTag) || normalizarClave(ef.nombre) || ef.id}`;
+    const existente = mapa.get(key);
+    if (!existente) {
+      mapa.set(key, ef);
+      resultado.push(ef);
+    } else {
+      existente.discordId = existente.discordId || ef.discordId || "";
+      existente.discordTag = ef.discordTag || existente.discordTag || "";
+      existente.usernameDiscord = existente.usernameDiscord || ef.usernameDiscord || "";
+      if (ef.discordTag && normalizarClave(ef.discordTag) !== normalizarClave(existente.usernameDiscord)) {
+        existente.nombre = ef.discordTag;
+      } else {
+        existente.nombre = existente.nombre || ef.nombre;
+      }
+      existente.nickJuego = existente.nickJuego || ef.nickJuego || "";
+      existente.nivelJuego = Math.max(Number(existente.nivelJuego || 1), Number(ef.nivelJuego || 1));
+      existente.merito = Math.max(Number(existente.merito || 0), Number(ef.merito || 0));
+      existente.entrenamientosRealizados = Math.max(
+        Number(existente.entrenamientosRealizados || 0),
+        Number(ef.entrenamientosRealizados || 0)
+      );
+      if (indiceRango(ef.rango) > indiceRango(existente.rango)) {
+        existente.rango = ef.rango;
+        existente.cargo = ef.cargo || derivarCargoPorRango(ef.rango);
+      }
+      existente.esFE = Boolean(existente.esFE || ef.esFE);
+      existente.cursosAprobados = Array.from(
+        new Set([...(existente.cursosAprobados || []), ...(ef.cursosAprobados || [])])
+      );
+      existente.historial = [...(existente.historial || []), ...(ef.historial || [])];
+      existente.sanciones = [...(existente.sanciones || []), ...(ef.sanciones || [])];
+      existente.licencias = [...(existente.licencias || []), ...(ef.licencias || [])];
+      existente.notificaciones = [...(existente.notificaciones || []), ...(ef.notificaciones || [])];
+    }
+  }
+  estado.personal = resultado;
 }
 
 function asegurarFichaVinculada(vinculo) {
   if (!vinculo?.vinculado) return;
-  let ef = obtenerEfectivoVinculado();
+  deduplicarPersonal();
+  let ef = buscarEfectivoPorIdentidad({
+    discordId: vinculo.discordId,
+    discordTag: vinculo.discordTag,
+    username: vinculo.username
+  });
+
+  const apodoPrincipal = resolverApodoPrincipal(vinculo);
+  const cumpleFE = validarFuerzasEspeciales(vinculo.rangoVerificado, ef?.nivelJuego || 1, false).ok;
+
   if (!ef) {
     ef = {
       id: `p-${vinculo.discordId || Date.now()}`,
-      nombre: vinculo.username || vinculo.discordTag || "Operador",
+      nombre: apodoPrincipal,
       nickJuego: "",
-      discordTag: vinculo.discordTag || "",
+      discordTag: vinculo.discordTag || apodoPrincipal,
+      usernameDiscord: vinculo.username || "",
       discordId: vinculo.discordId || "",
       nivelJuego: 1,
       cargo: vinculo.cargoVerificado || derivarCargoPorRango(vinculo.rangoVerificado),
       rango: vinculo.rangoVerificado || "Recluta",
       division: "General",
       estado: "Activo",
-      esFE: vinculo.rangoVerificado === "General" || vinculo.rangoVerificado === "Comandante",
+      esFE: cumpleFE && (vinculo.rangoVerificado === "General" || vinculo.rangoVerificado === "Comandante"),
       excepcionFE: false,
       merito: 0,
       entrenamientosRealizados: 0,
@@ -555,9 +681,27 @@ function asegurarFichaVinculada(vinculo) {
     estado.personal.unshift(ef);
   } else {
     ef.discordId = vinculo.discordId || ef.discordId;
-    ef.discordTag = vinculo.discordTag || ef.discordTag;
-    ef.rango = vinculo.rangoVerificado;
-    ef.cargo = vinculo.cargoVerificado;
+    if (vinculo.discordTag) ef.discordTag = vinculo.discordTag;
+    if (vinculo.username) ef.usernameDiscord = vinculo.username;
+
+    const eraUsernameAnterior =
+      ef.usernameDiscord && normalizarClave(ef.nombre) === normalizarClave(ef.usernameDiscord);
+    if (
+      apodoPrincipal &&
+      (!ef.nombre ||
+        eraUsernameAnterior ||
+        normalizarClave(ef.nombre) === normalizarClave(vinculo.username))
+    ) {
+      ef.nombre = apodoPrincipal;
+    }
+
+    if (vinculo.verificadoEnServidor || vinculo.metodoVinculo === "codigo_bot") {
+      ef.rango = vinculo.rangoVerificado;
+      ef.cargo = vinculo.cargoVerificado;
+    }
+    if (vinculo.rangoVerificado === "General" || vinculo.rangoVerificado === "Comandante") {
+      ef.esFE = true;
+    }
   }
 }
 
@@ -622,12 +766,17 @@ function aplicarVinculoDesdeRegistro(datos) {
       ? datos.rango
       : resolverRangoDesdeRolesDiscord(roles);
   const cargoVerificado = datos.cargo || derivarCargoPorRango(rangoVerificado);
+  const discordId = String(datos.discord_id || datos.discordId || "");
+  const username = String(datos.username || datos.discord_tag || "Discord").trim();
+  const discordTag = String(
+    datos.nick || datos.global_name || datos.discord_tag || datos.discordTag || username
+  ).trim();
 
   vinculoDiscord = {
     vinculado: true,
-    discordId: String(datos.discord_id || datos.discordId || ""),
-    discordTag: String(datos.discord_tag || datos.discordTag || datos.username || "Discord"),
-    username: String(datos.username || datos.discord_tag || "Discord"),
+    discordId,
+    discordTag,
+    username,
     roles,
     rangoVerificado,
     cargoVerificado,
@@ -639,7 +788,7 @@ function aplicarVinculoDesdeRegistro(datos) {
   asegurarFichaVinculada(vinculoDiscord);
   registrarAuditoria(
     "DISCORD_CODIGO_VALIDADO",
-    `${vinculoDiscord.discordTag} → ${rangoVerificado} / ${cargoVerificado}`
+    `${discordTag} (@${username}) → ${rangoVerificado} / ${cargoVerificado}`
   );
   guardarEstado(true);
 }
@@ -673,7 +822,7 @@ async function validarCodigoVinculacionDiscord(codigoRaw) {
     aplicarVinculoDesdeRegistro(registro);
     estadoValidacionCodigo = {
       tipo: "ok",
-      mensaje: `Vinculado como ${vinculoDiscord.discordTag} (${vinculoDiscord.rangoVerificado}).`
+      mensaje: `Vinculado como ${resolverApodoPrincipal(vinculoDiscord)} (${vinculoDiscord.rangoVerificado}).`
     };
     renderizarTodo();
   } catch (err) {
@@ -713,22 +862,24 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
   }
 
   const meta = user.user_metadata || {};
-  const discordId = String(meta.provider_id || meta.sub || meta.custom_claims?.global_name || "");
-  const candidatosNombre = [
-    meta.full_name,
-    meta.user_name,
-    meta.name,
-    meta.preferred_username,
-    user.email
-  ]
-    .map((v) => normalizarClave(v || ""))
-    .filter(Boolean);
-  const discordTag = String(meta.full_name || meta.user_name || meta.name || user.email || "Discord");
+  const discordId = String(meta.provider_id || meta.sub || vinculoDiscord.discordId || "");
+  const username = String(
+    meta.user_name || meta.preferred_username || vinculoDiscord.username || meta.name || user.email || "Discord"
+  ).trim();
+  const discordTag = String(
+    meta.nick ||
+      meta.custom_claims?.global_name ||
+      meta.full_name ||
+      meta.name ||
+      vinculoDiscord.discordTag ||
+      username
+  ).trim();
 
   let roles = Array.isArray(meta.roles) ? meta.roles : [];
   let verificadoEnServidor = false;
   let rangoDesdeBackend = "";
   let cargoDesdeBackend = "";
+  let apodoDesdeBackend = "";
 
   if (DISCORD_VERIFY_ENDPOINT && session.access_token) {
     try {
@@ -750,6 +901,9 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
         if (Array.isArray(json.roles)) roles = json.roles;
         if (typeof json.rango === "string" && json.rango.trim()) rangoDesdeBackend = json.rango.trim();
         if (typeof json.cargo === "string" && json.cargo.trim()) cargoDesdeBackend = json.cargo.trim();
+        if (typeof (json.nick || json.display_name || json.global_name) === "string") {
+          apodoDesdeBackend = String(json.nick || json.display_name || json.global_name).trim();
+        }
         verificadoEnServidor = Boolean(json.verified ?? (roles.length > 0 || rangoDesdeBackend));
       } else {
         console.warn("Verificación roles servidor HTTP:", res.status);
@@ -759,26 +913,34 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
     }
   }
 
+  const apodoFinal = apodoDesdeBackend || discordTag || username;
+
   let rangoVerificado =
     rangoDesdeBackend && ESCALA_RANGOS_BASE.some((r) => r.nombre === rangoDesdeBackend)
       ? rangoDesdeBackend
       : resolverRangoDesdeRolesDiscord(roles);
 
-  const coincide = estado.personal.find((p) => {
-    if (discordId && p.discordId && String(p.discordId) === discordId) return true;
-    const pTag = normalizarClave(p.discordTag);
-    const pNom = normalizarClave(p.nombre);
-    return (pTag && candidatosNombre.includes(pTag)) || (pNom && candidatosNombre.includes(pNom));
-  });
+  const coincide = buscarEfectivoPorIdentidad({ discordId, discordTag: apodoFinal, username });
 
-  if (rangoVerificado === "Recluta" && coincide?.rango && coincide.rango !== "Recluta") {
+  if (!verificadoEnServidor && roles.length === 0 && !rangoDesdeBackend) {
+    const idxCoincide = coincide?.rango ? indiceRango(coincide.rango) : -1;
+    const mismaIdentidadLocal =
+      vinculoDiscord.vinculado &&
+      ((discordId && vinculoDiscord.discordId === discordId) ||
+        normalizarClave(vinculoDiscord.username) === normalizarClave(username));
+    const idxVinculo = mismaIdentidadLocal ? indiceRango(vinculoDiscord.rangoVerificado) : -1;
+    const idxActual = indiceRango(rangoVerificado);
+    const idxRespaldo = Math.max(idxCoincide, idxVinculo);
+    if (idxRespaldo > idxActual) {
+      rangoVerificado = ESCALA_RANGOS_BASE[idxRespaldo].nombre;
+    }
+  } else if (
+    rangoVerificado === "Recluta" &&
+    coincide?.rango &&
+    coincide.rango !== "Recluta" &&
+    !verificadoEnServidor
+  ) {
     rangoVerificado = coincide.rango;
-  }
-
-  const idxActual = indiceRango(rangoVerificado);
-  const idxPrevio = vinculoDiscord.vinculado ? indiceRango(vinculoDiscord.rangoVerificado) : -1;
-  if (!verificadoEnServidor && roles.length === 0 && !rangoDesdeBackend && idxPrevio > idxActual) {
-    rangoVerificado = vinculoDiscord.rangoVerificado;
   }
 
   const cargoVerificado = cargoDesdeBackend || coincide?.cargo || derivarCargoPorRango(rangoVerificado);
@@ -786,8 +948,8 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
   vinculoDiscord = {
     vinculado: true,
     discordId: discordId || coincide?.discordId || "",
-    discordTag,
-    username: meta.user_name || coincide?.nombre || discordTag,
+    discordTag: apodoFinal,
+    username,
     roles,
     rangoVerificado,
     cargoVerificado,
@@ -798,10 +960,13 @@ async function procesarSesionSupabase(session, { registrarEvento = false } = {})
   guardarVinculoLocal();
   asegurarFichaVinculada(vinculoDiscord);
 
-  const firmaAuditoria = `${user.id}:${rangoVerificado}:${cargoVerificado}`;
+  const firmaAuditoria = `${user.id}:${apodoFinal}:${rangoVerificado}:${cargoVerificado}`;
   if (registrarEvento && ultimoAuditoriaOAuthId !== firmaAuditoria) {
     ultimoAuditoriaOAuthId = firmaAuditoria;
-    registrarAuditoria("DISCORD_VINCULADO", `${discordTag} → ${rangoVerificado} / ${cargoVerificado}`);
+    registrarAuditoria(
+      "DISCORD_VINCULADO",
+      `${apodoFinal} (@${username}) → ${rangoVerificado} / ${cargoVerificado}`
+    );
     guardarEstado(true);
   }
 }
@@ -829,17 +994,16 @@ async function verificarSesionSupabaseDiscord() {
 
 supabase.auth.onAuthStateChange((event, session) => {
   if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "USER_UPDATED") {
+    const meta = session?.user?.user_metadata || {};
+    const apodo = meta.nick || meta.custom_claims?.global_name || meta.full_name || meta.user_name || "Operador";
     estadoValidacionCodigo = {
       tipo: "ok",
-      mensaje: session?.user
-        ? `Sesión activa con Discord (${session.user.user_metadata?.full_name || session.user.user_metadata?.user_name || "Operador"}).`
-        : ""
+      mensaje: session?.user ? `Sesión activa con Discord (${apodo}).` : ""
     };
-    procesarSesionSupabase(session, { registrarEvento: event === "SIGNED_IN" })
-      .then(() => {
-        limpiarParametrosCallbackEnUrl();
-        programarRender(10);
-      });
+    procesarSesionSupabase(session, { registrarEvento: event === "SIGNED_IN" }).then(() => {
+      limpiarParametrosCallbackEnUrl();
+      programarRender(10);
+    });
   } else if (event === "SIGNED_OUT") {
     providerTokenActual = "";
     if (vinculoDiscord.metodoVinculo !== "codigo_bot") {
@@ -897,6 +1061,7 @@ function normalizarEstadoObjeto(parsed) {
   const base = clonarEstadoInicial();
   if (!parsed || typeof parsed !== "object") return base;
   return {
+    version: Number(parsed.version) || 0,
     cursos: Array.isArray(parsed.cursos) ? parsed.cursos : base.cursos,
     personal: Array.isArray(parsed.personal) ? parsed.personal : base.personal,
     escalaRangos: Array.isArray(parsed.escalaRangos) ? parsed.escalaRangos : base.escalaRangos,
@@ -923,9 +1088,13 @@ const estado = cargarEstado();
 cargarVinculoLocal();
 
 async function sincronizarSupabaseGuardar() {
-  if (guardandoSupabase) return;
+  if (guardandoSupabase) {
+    pendienteGuardarSupabase = true;
+    return;
+  }
   guardandoSupabase = true;
   try {
+    estado.version = (Number(estado.version) || 0) + 1;
     const { error } = await supabase
       .from(TABLA_ESTADO)
       .upsert(
@@ -943,10 +1112,15 @@ async function sincronizarSupabaseGuardar() {
     console.warn("Supabase guardar (red):", err);
   } finally {
     guardandoSupabase = false;
+    if (pendienteGuardarSupabase) {
+      pendienteGuardarSupabase = false;
+      sincronizarSupabaseGuardar();
+    }
   }
 }
 
 function guardarEstado(sincronizarRemoto = true) {
+  deduplicarPersonal();
   try {
     localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
   } catch {
@@ -955,6 +1129,23 @@ function guardarEstado(sincronizarRemoto = true) {
   if (sincronizarRemoto) {
     sincronizarSupabaseGuardar();
   }
+}
+
+function aplicarDatosRemotosSiSonMasNuevos(datosRemotos) {
+  if (!datosRemotos || typeof datosRemotos !== "object") return false;
+  const normalizado = normalizarEstadoObjeto(datosRemotos);
+  const verRemota = Number(normalizado.version) || 0;
+  const verLocal = Number(estado.version) || 0;
+  if (verLocal > 0 && verRemota < verLocal) return false;
+  Object.assign(estado, normalizado);
+  deduplicarPersonal();
+  asegurarFichaVinculada(vinculoDiscord);
+  try {
+    localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
+  } catch {
+    // ignorar
+  }
+  return true;
 }
 
 async function cargarEstadoDesdeSupabase() {
@@ -969,15 +1160,7 @@ async function cargarEstadoDesdeSupabase() {
       console.warn("Supabase leer:", error.message);
       return;
     }
-    if (data?.datos) {
-      const normalizado = normalizarEstadoObjeto(data.datos);
-      Object.assign(estado, normalizado);
-      asegurarFichaVinculada(vinculoDiscord);
-      try {
-        localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
-      } catch {
-        // ignorar
-      }
+    if (data?.datos && aplicarDatosRemotosSiSonMasNuevos(data.datos)) {
       programarRender(10);
     }
   } catch (err) {
@@ -985,11 +1168,37 @@ async function cargarEstadoDesdeSupabase() {
   }
 }
 
+function suscribirRealtimeEstado() {
+  if (canalRealtimeEstado) return;
+  try {
+    canalRealtimeEstado = supabase
+      .channel(`ls-estado-${ID_REGISTRO}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: TABLA_ESTADO,
+          filter: `id=eq.${ID_REGISTRO}`
+        },
+        (payload) => {
+          if (guardandoSupabase) return;
+          if (aplicarDatosRemotosSiSonMasNuevos(payload?.new?.datos)) {
+            programarRender(40);
+          }
+        }
+      )
+      .subscribe();
+  } catch (err) {
+    console.warn("Realtime no disponible:", err);
+  }
+}
+
 function registrarAuditoria(accion, detalle) {
   if (!Array.isArray(estado.auditoria)) estado.auditoria = [];
   const u = obtenerUsuarioActual();
   const actor = u
-    ? `${u.nombre} (${u.rango} · Discord)`
+    ? `${u.apodo} (@${u.username} · ${u.rango})`
     : "No vinculado (Recluta)";
   estado.auditoria.unshift({
     id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -1151,11 +1360,13 @@ function renderizarMenuDrawer(activa) {
   const rangoActual = obtenerRangoEfectivo();
   const cargoActual = obtenerCargoEfectivo();
 
-  if (usuarioEl) usuarioEl.textContent = u ? u.nombre : "Operador";
+  if (usuarioEl) {
+    usuarioEl.textContent = u ? u.apodo : "Operador";
+  }
   if (chip) chip.textContent = u ? `${rangoActual} · ${cargoActual}` : "Recluta (Sin vincular)";
   if (sub) {
     sub.textContent = u
-      ? `Discord: ${u.nombre} · Cargo: ${cargoActual}`
+      ? `@${u.username} · ID: ${vinculoDiscord.discordId || "s/d"}`
       : "Vinculá tu cuenta de Discord para desbloquear permisos";
   }
   if (!cont) return;
@@ -1193,7 +1404,9 @@ function renderizarMenuDrawer(activa) {
 }
 
 function renderizarBannerVinculoDiscord() {
-  const host = document.getElementById("banner-discord-vinculo") || document.getElementById("alertas-cronometros")?.parentElement;
+  const host =
+    document.getElementById("banner-discord-vinculo") ||
+    document.getElementById("alertas-cronometros")?.parentElement;
   if (!host) return;
 
   let banner = document.getElementById("ls-discord-gate-banner");
@@ -1240,7 +1453,7 @@ function renderizarBannerVinculoDiscord() {
             ${validandoCodigo ? "Validando..." : "Validar código"}
           </button>
         </div>
-        <p id="estado-codigo-discord" class="estado-vinculo-msg ${msgClase}" aria-live="polite">${estadoValidacionCodigo.mensaje}</p>
+        <p id="estado-codigo-discord" class="estado-vinculo-msg ${msgClase}" aria-live="polite">${escaparHtml(estadoValidacionCodigo.mensaje)}</p>
       </form>
       <div class="item-acciones bloque-separado">
         <button type="button" class="btn-secundario" id="btn-vincular-discord">Vincular con Discord (OAuth)</button>
@@ -1257,10 +1470,11 @@ function renderizarBannerVinculoDiscord() {
   } else {
     banner.innerHTML = `
       <div class="item-header">
-        <strong>Discord vinculado: ${u.nombre}</strong>
-        <span class="badge-ok">${obtenerRangoEfectivo()} · ${obtenerCargoEfectivo()}</span>
+        <strong>Discord vinculado: ${escaparHtml(u.apodo)}</strong>
+        <span class="badge-ok">${escaparHtml(obtenerRangoEfectivo())} · ${escaparHtml(obtenerCargoEfectivo())}</span>
       </div>
       <p class="subtexto">
+        Usuario: @${escaparHtml(u.username)} · ID: ${escaparHtml(vinculoDiscord.discordId || "sin ID")} ·
         ${
           vinculoDiscord.metodoVinculo === "codigo_bot"
             ? "Vinculado mediante código del bot en Supabase."
@@ -1269,7 +1483,11 @@ function renderizarBannerVinculoDiscord() {
               : "Autenticado vía Discord OAuth (respaldo de ficha / sesión activa)."
         }
       </p>
-      ${estadoValidacionCodigo.mensaje ? `<p class="estado-vinculo-msg ${msgClase}">${estadoValidacionCodigo.mensaje}</p>` : ""}
+      ${
+        estadoValidacionCodigo.mensaje
+          ? `<p class="estado-vinculo-msg ${msgClase}">${escaparHtml(estadoValidacionCodigo.mensaje)}</p>`
+          : ""
+      }
       <div class="item-acciones">
         <button type="button" class="btn-editar" id="btn-resync-discord">Reverificar roles</button>
         <button type="button" class="btn-borrar" id="btn-desvincular-discord">Desvincular Discord</button>
@@ -1296,7 +1514,7 @@ function renderizarInicio() {
   const cargoActual = obtenerCargoEfectivo();
   const infoRango = obtenerInfoRango(rangoActual);
   const efectivoVinculado = obtenerEfectivoVinculado();
-  const nombreUsuario = u ? u.nombre : null;
+  const nombreUsuario = u ? u.apodo : null;
 
   const setTxt = (id, valor) => {
     const el = document.getElementById(id);
@@ -1307,7 +1525,7 @@ function renderizarInicio() {
   setTxt(
     "subtitulo-bienvenida",
     nombreUsuario
-      ? `${efectivoVinculado?.division || "Legión Sombra"} · Cargo: ${cargoActual}`
+      ? `${efectivoVinculado?.division || "Legión Sombra"} · @${u.username} · Cargo: ${cargoActual}`
       : "Legión Sombra · Acceso general (vinculá Discord para tu ficha)"
   );
   setTxt("perfil-rango-activo", rangoActual);
@@ -1365,8 +1583,8 @@ function renderizarInicio() {
           .map(
             (a) => `
               <article class="item-card">
-                <div class="item-header"><strong>${a.titulo}</strong><span class="badge-pendiente">${a.badge}</span></div>
-                <p class="subtexto">${a.detalle}</p>
+                <div class="item-header"><strong>${escaparHtml(a.titulo)}</strong><span class="badge-pendiente">${escaparHtml(a.badge)}</span></div>
+                <p class="subtexto">${escaparHtml(a.detalle)}</p>
               </article>
             `
           )
@@ -1396,7 +1614,9 @@ function renderizarPersonal() {
         !termino ||
         ef.nombre.toLowerCase().includes(termino) ||
         (ef.nickJuego || "").toLowerCase().includes(termino) ||
-        (ef.discordTag || "").toLowerCase().includes(termino);
+        (ef.discordTag || "").toLowerCase().includes(termino) ||
+        (ef.usernameDiscord || "").toLowerCase().includes(termino) ||
+        (ef.discordId || "").toLowerCase().includes(termino);
       return okFe && okBusq;
     });
 
@@ -1420,7 +1640,7 @@ function renderizarPersonal() {
       return `
         <article class="item-card ${ef.esFE ? "item-card-fe" : ""}">
           <div class="item-header">
-            <strong>${ef.nombre}</strong>
+            <strong>${escaparHtml(ef.nombre)}</strong>
             <div class="item-acciones">
               ${ef.esFE ? `<span class="badge-fe">Fuerzas Especiales</span>` : ""}
               ${
@@ -1428,14 +1648,14 @@ function renderizarPersonal() {
                   ? `<span class="badge-pendiente">Prueba: ${formatearRestante(ef.altaEn + DIAS_PRUEBA_RECLUTA * MS_DIA - ahora)}</span>`
                   : ""
               }
-              <span class="badge-ok">${ef.rango} · ${ef.cargo}</span>
+              <span class="badge-ok">${escaparHtml(ef.rango)} · ${escaparHtml(ef.cargo)}</span>
               <button type="button" class="btn-editar" data-ver-legajo="${idx}">Ver perfil</button>
               <button type="button" class="btn-editar" data-editar-nick="${idx}">Nick</button>
               ${btnNivel}
               ${btnBaja}
             </div>
           </div>
-          <p class="subtexto">${ef.rango} · ${ef.cargo} · Nv. ${ef.nivelJuego} · Mérito: ${ef.merito} · Sesiones hoy: ${ef.entrenosHoy}/${MAX_ENTRENAMIENTOS_DIA}</p>
+          <p class="subtexto">${escaparHtml(ef.rango)} · ${escaparHtml(ef.cargo)} · Nv. ${ef.nivelJuego} · Mérito: ${ef.merito} · Sesiones hoy: ${ef.entrenosHoy}/${MAX_ENTRENAMIENTOS_DIA}</p>
         </article>
       `;
     })
@@ -1527,15 +1747,15 @@ function renderizarCursos() {
         (c, i) => `
           <article class="item-card ${c.categoria === "Fuerzas Especiales" ? "item-card-fe" : ""}">
             <div class="item-header">
-              <strong>${c.titulo}</strong>
+              <strong>${escaparHtml(c.titulo)}</strong>
               <div class="item-acciones">
-                <span class="${c.categoria === "Fuerzas Especiales" ? "badge-curso-fe" : "badge-pendiente"}">${c.categoria}</span>
+                <span class="${c.categoria === "Fuerzas Especiales" ? "badge-curso-fe" : "badge-pendiente"}">${escaparHtml(c.categoria)}</span>
                 <span class="badge-ok">+${c.bono} mérito</span>
                 <button type="button" class="btn-editar" data-curso-editar="${i}">Editar</button>
                 <button type="button" class="btn-borrar" data-curso-borrar="${i}">Borrar</button>
               </div>
             </div>
-            <p class="subtexto">${c.nivel}</p>
+            <p class="subtexto">${escaparHtml(c.nivel)}</p>
           </article>
         `
       )
@@ -1569,13 +1789,13 @@ function renderizarCursos() {
   if (selEf) {
     const prevEf = selEf.value;
     selEf.innerHTML = estado.personal.length
-      ? estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("")
+      ? estado.personal.map((e, i) => `<option value="${i}">${escaparHtml(e.nombre)} (${escaparHtml(e.rango)})</option>`).join("")
       : `<option value="">Sin efectivos</option>`;
     if (prevEf && estado.personal[Number(prevEf)]) selEf.value = prevEf;
   }
   if (selCu) {
     const prevCu = selCu.value;
-    selCu.innerHTML = estado.cursos.map((c, i) => `<option value="${i}">${c.titulo} (+${c.bono})</option>`).join("");
+    selCu.innerHTML = estado.cursos.map((c, i) => `<option value="${i}">${escaparHtml(c.titulo)} (+${c.bono})</option>`).join("");
     if (prevCu && estado.cursos[Number(prevCu)]) selCu.value = prevCu;
   }
 
@@ -1601,7 +1821,7 @@ function renderizarProgresion() {
   const prev = selEf.value;
   selEf.innerHTML = estado.personal.length
     ? estado.personal
-        .map((e, i) => `<option value="${i}">${e.nombre} · ${e.rango} · Nv. ${e.nivelJuego}</option>`)
+        .map((e, i) => `<option value="${i}">${escaparHtml(e.nombre)} · ${escaparHtml(e.rango)} · Nv. ${e.nivelJuego}</option>`)
         .join("")
     : `<option value="">Sin efectivos</option>`;
   if (prev && estado.personal[Number(prev)]) selEf.value = prev;
@@ -1618,7 +1838,7 @@ function renderizarProgresion() {
 
   resumen.innerHTML = `
     <div class="barra-progreso-header">
-      <span><strong>${ef.nombre}</strong> · ${ef.rango} · Entrenos: ${ef.entrenamientosRealizados} · Hoy: ${ef.entrenosHoy}/${MAX_ENTRENAMIENTOS_DIA}</span>
+      <span><strong>${escaparHtml(ef.nombre)}</strong> · ${escaparHtml(ef.rango)} · Entrenos: ${ef.entrenamientosRealizados} · Hoy: ${ef.entrenosHoy}/${MAX_ENTRENAMIENTOS_DIA}</span>
       <strong>${ef.merito} / ${techo} mérito (${pct}%)</strong>
     </div>
     <div class="barra-progreso-track"><div class="barra-progreso-fill" style="width:${pct}%;"></div></div>
@@ -1628,7 +1848,7 @@ function renderizarProgresion() {
     `<option value="">Sin pupilo asignado</option>` +
     estado.personal
       .filter((p) => p.id !== ef.id)
-      .map((p) => `<option value="${p.id}">${p.nombre} (${p.rango})</option>`)
+      .map((p) => `<option value="${p.id}">${escaparHtml(p.nombre)} (${escaparHtml(p.rango)})</option>`)
       .join("");
   selPupilo.value = ef.pupiloId || "";
 
@@ -1645,10 +1865,10 @@ function renderizarProgresion() {
     candado.innerHTML = `<p class="subtexto">Rango máximo.</p>`;
     btnAsc.disabled = true;
   } else if (evalAsc.puede) {
-    candado.innerHTML = `<span class="badge-ok">Habilitado para ${evalAsc.siguiente.nombre}</span>`;
+    candado.innerHTML = `<span class="badge-ok">Habilitado para ${escaparHtml(evalAsc.siguiente.nombre)}</span>`;
     btnAsc.disabled = false;
   } else {
-    candado.innerHTML = `<p class="aviso-error">Bloqueado: ${evalAsc.bloqueos.join(" ")}</p>`;
+    candado.innerHTML = `<p class="aviso-error">Bloqueado: ${escaparHtml(evalAsc.bloqueos.join(" "))}</p>`;
     btnAsc.disabled = true;
   }
 
@@ -1659,10 +1879,10 @@ function renderizarProgresion() {
         (r, i) => `
           <div class="escala-row">
             <div>
-              <strong>${i + 1}. ${r.nombre}</strong>
-              <p class="subtexto">${r.funcion} · ${r.responsabilidades.join(" ")}</p>
+              <strong>${i + 1}. ${escaparHtml(r.nombre)}</strong>
+              <p class="subtexto">${escaparHtml(r.funcion)} · ${escaparHtml(r.responsabilidades.join(" "))}</p>
             </div>
-            <span class="escala-nota">${r.nota}</span>
+            <span class="escala-nota">${escaparHtml(r.nota)}</span>
           </div>
         `
       )
@@ -1683,7 +1903,7 @@ function poblarSelectParticipanteDocencia(sel, fila) {
   }
   const selectedId = fila.efectivoId || opts[0].id;
   sel.innerHTML = opts
-    .map((p) => `<option value="${p.id}" ${p.id === selectedId ? "selected" : ""}>${p.nombre} (${p.rango})</option>`)
+    .map((p) => `<option value="${p.id}" ${p.id === selectedId ? "selected" : ""}>${escaparHtml(p.nombre)} (${escaparHtml(p.rango)})</option>`)
     .join("");
 }
 
@@ -1699,7 +1919,7 @@ function renderizarFilasDocencia() {
     .map((fila, i) => `
       <div class="participante-fila">
         <div class="participante-top">
-          <input type="search" placeholder="Buscar efectivo #${i + 1}..." value="${fila.filtro}" data-doc-filtro="${i}">
+          <input type="search" placeholder="Buscar efectivo #${i + 1}..." value="${escaparHtml(fila.filtro)}" data-doc-filtro="${i}">
           ${filasDocencia.length > 1 ? `<button type="button" class="btn-borrar" data-doc-quitar="${i}">✕</button>` : ""}
         </div>
         <select data-doc-select="${i}"></select>
@@ -1754,7 +1974,7 @@ function renderizarDocencia() {
   if (selDoc) {
     const prev = selDoc.value;
     selDoc.innerHTML = estado.personal.length
-      ? estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("")
+      ? estado.personal.map((e, i) => `<option value="${i}">${escaparHtml(e.nombre)} (${escaparHtml(e.rango)})</option>`).join("")
       : `<option value="">Sin efectivos</option>`;
     if (prev && estado.personal[Number(prev)]) selDoc.value = prev;
   }
@@ -1768,17 +1988,17 @@ function renderizarDocencia() {
           (d, i) => `
             <article class="item-card ${d.estado === "pendiente" ? "aviso-vacante" : ""}">
               <div class="item-header">
-                <strong>${d.instructorNombre} — ${d.tema}</strong>
+                <strong>${escaparHtml(d.instructorNombre)} — ${escaparHtml(d.tema)}</strong>
                 <span class="${d.estado === "aprobada" ? "badge-ok" : "badge-pendiente"}">
                   ${d.estado === "aprobada" ? `Aprobada (${d.meritoAprobado})` : `Pendiente (sug. ${d.meritoSugerido})`}
                 </span>
               </div>
-              <p class="subtexto">Participantes: ${d.participantes.length} · Acta: ${d.acta || "s/n"} · ${d.fecha}</p>
+              <p class="subtexto">Participantes: ${d.participantes.length} · Acta: ${escaparHtml(d.acta || "s/n")} · ${escaparHtml(d.fecha)}</p>
               ${
                 d.estado === "pendiente" && puedeRevisar
                   ? `<div class="item-acciones"><button type="button" class="btn-dorado" data-doc-aprobar="${i}">Revisar y aprobar</button></div>`
                   : d.revisadoPor
-                    ? `<p class="subtexto">Revisado por: ${d.revisadoPor}</p>`
+                    ? `<p class="subtexto">Revisado por: ${escaparHtml(d.revisadoPor)}</p>`
                     : ""
               }
             </article>
@@ -1800,13 +2020,15 @@ function renderizarDocencia() {
       doc.meritoAprobado = aprobado;
       doc.revisadoPor = rangoActual;
 
-      const inst = estado.personal.find((p) => p.nombre === doc.instructorNombre);
+      const inst = estado.personal.find((p) => normalizarClave(p.nombre) === normalizarClave(doc.instructorNombre));
       if (inst) {
         inst.merito += aprobado;
         inst.historial.unshift({ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Docencia "${doc.tema}": +${aprobado}` });
       }
       doc.participantes.forEach((part) => {
-        const ef = estado.personal.find((p) => p.id === part.efectivoId) || estado.personal.find((p) => p.nombre === part.nombre);
+        const ef =
+          estado.personal.find((p) => p.id === part.efectivoId) ||
+          estado.personal.find((p) => normalizarClave(p.nombre) === normalizarClave(part.nombre));
         if (!ef) return;
         normalizarContadoresDiarios(ef);
         if (ef.entrenosHoy >= MAX_ENTRENAMIENTOS_DIA) return;
@@ -1830,7 +2052,7 @@ function renderizarLicencias() {
   if (sel) {
     const prev = sel.value;
     sel.innerHTML = estado.personal.length
-      ? estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("")
+      ? estado.personal.map((e, i) => `<option value="${i}">${escaparHtml(e.nombre)} (${escaparHtml(e.rango)})</option>`).join("")
       : `<option value="">Sin efectivos</option>`;
     if (prev && estado.personal[Number(prev)]) sel.value = prev;
   }
@@ -1848,10 +2070,10 @@ function renderizarLicencias() {
           ({ efIdx, licIdx, ef, lic }) => `
             <article class="item-card ${lic.activa ? "aviso-vacante" : ""}">
               <div class="item-header">
-                <strong>${ef.nombre} — ${lic.motivo}</strong>
+                <strong>${escaparHtml(ef.nombre)} — ${escaparHtml(lic.motivo)}</strong>
                 <span class="${lic.activa ? "badge-pendiente" : "badge-ok"}">${lic.activa ? formatearRestante(lic.venceEn - ahora) : "Finalizada"}</span>
               </div>
-              <p class="subtexto">Acta: ${lic.acta || "s/n"} · Renovaciones: ${lic.renovaciones}</p>
+              <p class="subtexto">Acta: ${escaparHtml(lic.acta || "s/n")} · Renovaciones: ${lic.renovaciones}</p>
               <div class="item-acciones">
                 <button type="button" class="btn-editar" data-renovar-lic="${efIdx}:${licIdx}">Renovar días</button>
               </div>
@@ -1889,7 +2111,7 @@ function renderizarLegajo() {
 
   const prev = sel.value;
   sel.innerHTML = estado.personal.length
-    ? estado.personal.map((e, i) => `<option value="${i}">${e.nombre} (${e.rango})</option>`).join("")
+    ? estado.personal.map((e, i) => `<option value="${i}">${escaparHtml(e.nombre)} (${escaparHtml(e.rango)})</option>`).join("")
     : `<option value="">Sin efectivos</option>`;
   if (prev && estado.personal[Number(prev)]) sel.value = prev;
 
@@ -1926,30 +2148,32 @@ function renderizarLegajo() {
   });
 
   const infoRango = obtenerInfoRango(ef.rango);
-  const respHtml = infoRango.responsabilidades.map((item) => `<span class="perfil-curso-chip">${item}</span>`).join("");
+  const respHtml = infoRango.responsabilidades
+    .map((item) => `<span class="perfil-curso-chip">${escaparHtml(item)}</span>`)
+    .join("");
 
   if (estado.vistaLegajo === "publico") {
     const cursosHtml = ef.cursosAprobados.length
-      ? ef.cursosAprobados.map((c) => `<span class="perfil-curso-chip">${c}</span>`).join("")
+      ? ef.cursosAprobados.map((c) => `<span class="perfil-curso-chip">${escaparHtml(c)}</span>`).join("")
       : `<span class="perfil-registro-meta">Sin cursos acreditados todavía.</span>`;
     cont.innerHTML = `
       <article class="perfil-ficha ${ef.esFE ? "perfil-ficha-fe" : ""}">
         <div class="perfil-cabecera">
-          <h3 class="perfil-nombre">${ef.nombre}</h3>
-          <p class="perfil-sub">${ef.rango} · ${infoRango.funcion}</p>
+          <h3 class="perfil-nombre">${escaparHtml(ef.nombre)}</h3>
+          <p class="perfil-sub">${escaparHtml(ef.rango)} · ${escaparHtml(infoRango.funcion)}</p>
           <div class="perfil-badges">
             ${ef.esFE ? `<span class="badge-fe">Fuerzas Especiales</span>` : ""}
-            <span class="badge-ok">${ef.rango}</span>
-            <span class="badge-pendiente">${ef.cargo}</span>
+            <span class="badge-ok">${escaparHtml(ef.rango)}</span>
+            <span class="badge-pendiente">${escaparHtml(ef.cargo)}</span>
           </div>
         </div>
         <div class="perfil-grilla">
-          <div class="perfil-dato"><span class="perfil-dato-label">Estado operativo</span><span class="perfil-dato-valor">${ef.estado}</span></div>
-          <div class="perfil-dato"><span class="perfil-dato-label">Cargo</span><span class="perfil-dato-valor">${ef.cargo}</span></div>
-          <div class="perfil-dato"><span class="perfil-dato-label">Nick Harekat 2</span><span class="perfil-dato-valor">${ef.nickJuego || "Sin asignar"}</span></div>
-          <div class="perfil-dato"><span class="perfil-dato-label">Discord</span><span class="perfil-dato-valor">${ef.discordTag || "Sin vincular"}</span></div>
+          <div class="perfil-dato"><span class="perfil-dato-label">Estado operativo</span><span class="perfil-dato-valor">${escaparHtml(ef.estado)}</span></div>
+          <div class="perfil-dato"><span class="perfil-dato-label">Cargo</span><span class="perfil-dato-valor">${escaparHtml(ef.cargo)}</span></div>
+          <div class="perfil-dato"><span class="perfil-dato-label">Nick Harekat 2</span><span class="perfil-dato-valor">${escaparHtml(ef.nickJuego || "Sin asignar")}</span></div>
+          <div class="perfil-dato"><span class="perfil-dato-label">Apodo / Usuario Discord</span><span class="perfil-dato-valor">${escaparHtml(ef.discordTag || ef.nombre)}${ef.usernameDiscord ? ` (@${escaparHtml(ef.usernameDiscord)})` : ""}</span></div>
         </div>
-        <div class="perfil-cursos-box"><span class="perfil-dato-label">Responsabilidades</span><p class="perfil-registro-meta">${infoRango.autoridad}</p><div class="perfil-cursos-lista">${respHtml}</div></div>
+        <div class="perfil-cursos-box"><span class="perfil-dato-label">Responsabilidades</span><p class="perfil-registro-meta">${escaparHtml(infoRango.autoridad)}</p><div class="perfil-cursos-lista">${respHtml}</div></div>
         <div class="perfil-cursos-box"><span class="perfil-dato-label">Cursos aprobados</span><div class="perfil-cursos-lista">${cursosHtml}</div></div>
       </article>
     `;
@@ -1960,20 +2184,25 @@ function renderizarLegajo() {
     const techo = techoMeritoParaRango(ef.rango);
     const pct = Math.min(100, Math.round((ef.merito / techo) * 100));
     const histHtml = ef.historial.length
-      ? ef.historial.map((h) => `<div class="perfil-registro-card"><span class="perfil-registro-texto">${h.detalle}</span><span class="perfil-registro-meta">${h.fecha}</span></div>`).join("")
+      ? ef.historial
+          .map(
+            (h) =>
+              `<div class="perfil-registro-card"><span class="perfil-registro-texto">${escaparHtml(h.detalle)}</span><span class="perfil-registro-meta">${escaparHtml(h.fecha)}</span></div>`
+          )
+          .join("")
       : `<div class="perfil-registro-card"><span class="perfil-registro-meta">Sin movimientos.</span></div>`;
     cont.innerHTML = `
       <article class="perfil-ficha ${ef.esFE ? "perfil-ficha-fe" : ""}">
         <div class="perfil-cabecera">
-          <h3 class="perfil-nombre">${ef.nombre} — Mérito</h3>
-          <p class="perfil-sub">${ef.rango} · Techo: ${techo} (${pct}%)</p>
+          <h3 class="perfil-nombre">${escaparHtml(ef.nombre)} — Mérito</h3>
+          <p class="perfil-sub">${escaparHtml(ef.rango)} · Techo: ${techo} (${pct}%)</p>
           <div class="perfil-badges"><span class="badge-ok">Acumulado: ${ef.merito} pts</span></div>
         </div>
         <div class="perfil-grilla">
           <div class="perfil-dato"><span class="perfil-dato-label">Mérito</span><span class="perfil-dato-valor">${ef.merito} / ${techo}</span></div>
           <div class="perfil-dato"><span class="perfil-dato-label">Nivel</span><span class="perfil-dato-valor">Nv. ${ef.nivelJuego}</span></div>
           <div class="perfil-dato"><span class="perfil-dato-label">Entrenos</span><span class="perfil-dato-valor">${ef.entrenamientosRealizados}</span></div>
-          <div class="perfil-dato"><span class="perfil-dato-label">Pupilo</span><span class="perfil-dato-valor">${pupilo ? pupilo.nombre : "Ninguno"}</span></div>
+          <div class="perfil-dato"><span class="perfil-dato-label">Pupilo</span><span class="perfil-dato-valor">${escaparHtml(pupilo ? pupilo.nombre : "Ninguno")}</span></div>
         </div>
         <div class="perfil-cursos-box"><span class="perfil-dato-label">Historial</span><div class="perfil-lista-grande">${histHtml}</div></div>
       </article>
@@ -1985,33 +2214,37 @@ function renderizarLegajo() {
           .map(
             (s) => `
               <div class="perfil-registro-card">
-                <div class="item-header"><span class="badge-sancion">${s.tipo}</span><span class="perfil-registro-meta">${s.fecha} · Acta: ${s.acta || "s/n"}</span></div>
-                <p class="perfil-registro-texto">${s.motivo}</p>
-                <p class="perfil-registro-meta">-${s.descuentoMerito} mérito · ${s.emisor}${s.venceEn ? ` · ${formatearRestante(s.venceEn - ahora)}` : ""}</p>
+                <div class="item-header"><span class="badge-sancion">${escaparHtml(s.tipo)}</span><span class="perfil-registro-meta">${escaparHtml(s.fecha)} · Acta: ${escaparHtml(s.acta || "s/n")}</span></div>
+                <p class="perfil-registro-texto">${escaparHtml(s.motivo)}</p>
+                <p class="perfil-registro-meta">-${s.descuentoMerito} mérito · ${escaparHtml(s.emisor)}${s.venceEn ? ` · ${formatearRestante(s.venceEn - ahora)}` : ""}</p>
               </div>
             `
           )
           .join("")
       : `<div class="perfil-registro-card"><span class="perfil-registro-meta">Sin sanciones.</span></div>`;
-    cont.innerHTML = `<article class="perfil-ficha perfil-ficha-sancion"><div class="perfil-cabecera"><h3 class="perfil-nombre">${ef.nombre} — Sanciones</h3></div><div class="perfil-lista-grande">${listaHtml}</div></article>`;
+    cont.innerHTML = `<article class="perfil-ficha perfil-ficha-sancion"><div class="perfil-cabecera"><h3 class="perfil-nombre">${escaparHtml(ef.nombre)} — Sanciones</h3></div><div class="perfil-lista-grande">${listaHtml}</div></article>`;
   } else {
     const avisosHtml = ef.notificaciones.length
       ? ef.notificaciones
           .map(
             (n, i) => `
               <div class="perfil-registro-card ${n.tipo === "vacante_fe" ? "aviso-vacante" : ""}">
-                <div class="item-header"><strong class="perfil-registro-texto">${n.titulo}</strong><span class="${n.leida ? "badge-ok" : "badge-pendiente"}">${n.leida ? "Leída" : "Nueva"}</span></div>
-                <p class="perfil-registro-texto">${n.mensaje}</p>
+                <div class="item-header"><strong class="perfil-registro-texto">${escaparHtml(n.titulo)}</strong><span class="${n.leida ? "badge-ok" : "badge-pendiente"}">${n.leida ? "Leída" : "Nueva"}</span></div>
+                <p class="perfil-registro-texto">${escaparHtml(n.mensaje)}</p>
                 <div class="item-acciones">
                   <button type="button" class="btn-editar" data-notif-leer="${i}">Marcar leída</button>
-                  ${n.tipo === "vacante_fe" && n.estadoPostulacion === "pendiente" ? `<button type="button" class="btn-dorado" data-notif-aceptar-fe="${i}">Ingresar a FE</button>` : ""}
+                  ${
+                    n.tipo === "vacante_fe" && n.estadoPostulacion === "pendiente"
+                      ? `<button type="button" class="btn-dorado" data-notif-aceptar-fe="${i}">Ingresar a FE</button>`
+                      : ""
+                  }
                 </div>
               </div>
             `
           )
           .join("")
       : `<div class="perfil-registro-card"><span class="perfil-registro-meta">Sin avisos.</span></div>`;
-    cont.innerHTML = `<article class="perfil-ficha ${ef.esFE ? "perfil-ficha-fe" : ""}"><div class="perfil-cabecera"><h3 class="perfil-nombre">${ef.nombre} — Bandeja</h3></div><div class="perfil-lista-grande">${avisosHtml}</div></article>`;
+    cont.innerHTML = `<article class="perfil-ficha ${ef.esFE ? "perfil-ficha-fe" : ""}"><div class="perfil-cabecera"><h3 class="perfil-nombre">${escaparHtml(ef.nombre)} — Bandeja</h3></div><div class="perfil-lista-grande">${avisosHtml}</div></article>`;
     cont.querySelectorAll("[data-notif-leer]").forEach((btn) => {
       btn.addEventListener("click", () => {
         ef.notificaciones[Number(btn.dataset.notifLeer)].leida = true;
@@ -2042,9 +2275,9 @@ function renderizarReglamentoAyuda() {
     .map(
       (r, i) => `
         <article class="item-card">
-          <div class="item-header"><strong>${i + 1}. ${r.nombre}</strong><span class="badge-ok">${r.funcion}</span></div>
-          <p class="subtexto">${r.autoridad}</p>
-          <ul class="datos-rapidos">${r.responsabilidades.map((item) => `<li>• ${item}</li>`).join("")}</ul>
+          <div class="item-header"><strong>${i + 1}. ${escaparHtml(r.nombre)}</strong><span class="badge-ok">${escaparHtml(r.funcion)}</span></div>
+          <p class="subtexto">${escaparHtml(r.autoridad)}</p>
+          <ul class="datos-rapidos">${r.responsabilidades.map((item) => `<li>• ${escaparHtml(item)}</li>`).join("")}</ul>
         </article>
       `
     )
@@ -2059,14 +2292,14 @@ function renderizarAdministracion() {
   const listaAud = document.getElementById("lista-auditoria");
 
   if (selSesion) {
-    selSesion.innerHTML = estado.escalaRangos.map((r) => `<option value="${r.nombre}">${r.nombre}</option>`).join("");
+    selSesion.innerHTML = estado.escalaRangos.map((r) => `<option value="${r.nombre}">${escaparHtml(r.nombre)}</option>`).join("");
     selSesion.value = obtenerRangoEfectivo();
     selSesion.disabled = true;
   }
   if (selRangoNivel) {
     const prev = selRangoNivel.value;
     selRangoNivel.innerHTML = estado.escalaRangos
-      .map((r) => `<option value="${r.nombre}">${r.nombre} (${r.nivelMin ?? "Libre"})</option>`)
+      .map((r) => `<option value="${r.nombre}">${escaparHtml(r.nombre)} (${r.nivelMin ?? "Libre"})</option>`)
       .join("");
     if (prev && indiceRango(prev) !== -1) selRangoNivel.value = prev;
     const actual = estado.escalaRangos[indiceRango(selRangoNivel.value)];
@@ -2076,8 +2309,8 @@ function renderizarAdministracion() {
     const titulares = estado.personal.filter((p) => p.esFE);
     const elegibles = estado.personal.filter((p) => !p.esFE && RANGOS_FE_MIN.has(p.rango) && p.nivelJuego >= 40);
     auditoriaFe.innerHTML = `
-      <article class="item-card item-card-fe"><strong>Titulares FE (${titulares.length})</strong><p class="subtexto">${titulares.map((t) => t.nombre).join(", ") || "Ninguno"}</p></article>
-      <article class="item-card aviso-vacante"><strong>Elegibles FE (${elegibles.length})</strong><p class="subtexto">${elegibles.map((e) => e.nombre).join(", ") || "Ninguno"}</p></article>
+      <article class="item-card item-card-fe"><strong>Titulares FE (${titulares.length})</strong><p class="subtexto">${escaparHtml(titulares.map((t) => t.nombre).join(", ") || "Ninguno")}</p></article>
+      <article class="item-card aviso-vacante"><strong>Elegibles FE (${elegibles.length})</strong><p class="subtexto">${escaparHtml(elegibles.map((e) => e.nombre).join(", ") || "Ninguno")}</p></article>
     `;
   }
   if (listaAud) {
@@ -2087,9 +2320,9 @@ function renderizarAdministracion() {
           .map(
             (l) => `
               <article class="item-card">
-                <div class="item-header"><strong>${l.accion}</strong><span class="subtexto">${l.fecha}</span></div>
-                <p>${l.detalle}</p>
-                <p class="subtexto">Por: ${l.actor}</p>
+                <div class="item-header"><strong>${escaparHtml(l.accion)}</strong><span class="subtexto">${escaparHtml(l.fecha)}</span></div>
+                <p>${escaparHtml(l.detalle)}</p>
+                <p class="subtexto">Por: ${escaparHtml(l.actor)}</p>
               </article>
             `
           )
@@ -2164,7 +2397,8 @@ formPersonal?.addEventListener("submit", (e) => {
     id: `p-${Date.now()}`,
     nombre,
     nickJuego,
-    discordTag,
+    discordTag: discordTag || nombre,
+    usernameDiscord: "",
     discordId: "",
     nivelJuego,
     cargo,
@@ -2244,8 +2478,8 @@ formAcreditar?.addEventListener("submit", (e) => {
   ef.cursosHoy += 1;
   ef.merito += cu.bono;
   ef.cursosAprobados.push(`${cu.titulo} (${cu.categoria})`);
-  ef.historial.unshift({ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Curso ${cu.titulo} (+${cu.bono}) por ${usuario.nombre}` });
-  registrarAuditoria("CURSO_APROBADO", `${usuario.nombre} acreditó ${cu.titulo} a ${ef.nombre} (+${cu.bono}).`);
+  ef.historial.unshift({ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Curso ${cu.titulo} (+${cu.bono}) por ${usuario.apodo}` });
+  registrarAuditoria("CURSO_APROBADO", `${usuario.apodo} acreditó ${cu.titulo} a ${ef.nombre} (+${cu.bono}).`);
   guardarEstado();
   renderizarTodo();
 });
@@ -2458,9 +2692,12 @@ document.getElementById("btn-importar-json")?.addEventListener("click", () => {
   try {
     const parsed = JSON.parse(areaJson.value);
     if (!Array.isArray(parsed.personal)) throw new Error("JSON inválido");
-    localStorage.setItem(CLAVE_ESTADO, JSON.stringify(parsed));
+    const normalizado = normalizarEstadoObjeto(parsed);
+    Object.assign(estado, normalizado);
+    deduplicarPersonal();
+    localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
     sincronizarSupabaseGuardar();
-    window.location.reload();
+    renderizarTodo();
   } catch {
     window.alert("El JSON pegado no es válido.");
   }
@@ -2479,6 +2716,7 @@ document.getElementById("btn-restablecer")?.addEventListener("click", () => {
 });
 
 function renderizarTodo() {
+  deduplicarPersonal();
   estado.personal.forEach((ef) => {
     sincronizarCronometros(ef);
     sincronizarVacanteFE(ef);
@@ -2499,6 +2737,7 @@ async function inicializarApp() {
   renderizarTodo();
   await cargarEstadoDesdeSupabase();
   await verificarSesionSupabaseDiscord();
+  suscribirRealtimeEstado();
   renderizarTodo();
 }
 
