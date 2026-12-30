@@ -384,6 +384,7 @@ function formatearRestante(ms) {
 
 const estadoInicial = {
   version: 0,
+  resetEpoch: 0,
   cursos: [
     { titulo: "CQB (Combate en espacios cerrados)", nivel: "Base · G.T.I.", categoria: "General", bono: 35 },
     { titulo: "Asalto urbano", nivel: "Intermedio · G.T.I.", categoria: "General", bono: 40 },
@@ -395,8 +396,7 @@ const estadoInicial = {
   escalaRangos: ESCALA_RANGOS_BASE,
   docencia: [],
   auditoria: [],
-  vistaLegajo: "publico",
-  rangoSesionPrueba: "Recluta"
+  vistaLegajo: "publico"
 };
 
 let vinculoDiscord = {
@@ -414,6 +414,7 @@ let vinculoDiscord = {
 let providerTokenActual = "";
 let estadoValidacionCodigo = { tipo: "", mensaje: "" };
 let validandoCodigo = false;
+let reverificandoRoles = false;
 let indiceBajaArmado = null;
 let timerBajaArmado = null;
 let seccionActual = "inicio";
@@ -422,6 +423,7 @@ let filasDocencia = [
 ];
 let guardandoSupabase = false;
 let pendienteGuardarSupabase = false;
+let pendienteForzarRemoto = false;
 let timerRender = null;
 let ultimoAuditoriaOAuthId = "";
 let canalRealtimeEstado = null;
@@ -479,6 +481,8 @@ function puedeAcreditarCursos(usuario, alumno = null) {
       alumno.discordId &&
       String(alumno.discordId) === String(vinculoDiscord.discordId);
     const mismoNombre =
+      !vinculoDiscord.discordId &&
+      !alumno.discordId &&
       normalizarClave(alumno.nombre) &&
       (normalizarClave(alumno.nombre) === normalizarClave(usuario.nombre) ||
         normalizarClave(alumno.nombre) === normalizarClave(usuario.username));
@@ -493,16 +497,18 @@ function puedeVerPanelPrivado(usuario, perfilObjetivo) {
   if (!usuario || !usuario.id || !perfilObjetivo || !vinculoDiscord.vinculado) return false;
   const nivelUsuario = NIVEL_RANGO[usuario.rango] || 0;
   const esMandoSuperior = nivelUsuario >= (NIVEL_RANGO["Comandante"] || 12);
-  const esPropietario =
-    (vinculoDiscord.discordId &&
-      perfilObjetivo.discordId &&
-      String(perfilObjetivo.discordId) === String(vinculoDiscord.discordId)) ||
+  if (esMandoSuperior) return true;
+
+  if (vinculoDiscord.discordId && perfilObjetivo.discordId) {
+    return String(perfilObjetivo.discordId) === String(vinculoDiscord.discordId);
+  }
+  return (
     (normalizarClave(perfilObjetivo.nombre) &&
       (normalizarClave(perfilObjetivo.nombre) === normalizarClave(usuario.nombre) ||
         normalizarClave(perfilObjetivo.nombre) === normalizarClave(usuario.username))) ||
     (normalizarClave(perfilObjetivo.discordTag) &&
-      normalizarClave(perfilObjetivo.discordTag) === normalizarClave(vinculoDiscord.discordTag));
-  return esPropietario || esMandoSuperior;
+      normalizarClave(perfilObjetivo.discordTag) === normalizarClave(vinculoDiscord.discordTag))
+  );
 }
 
 function cargarVinculoLocal() {
@@ -589,6 +595,19 @@ function obtenerEfectivoVinculado() {
   });
 }
 
+function deduplicarListaPorClave(lista = [], getClave) {
+  if (!Array.isArray(lista) || lista.length < 2) return Array.isArray(lista) ? lista : [];
+  const vistas = new Set();
+  const out = [];
+  for (const item of lista) {
+    const clave = getClave(item);
+    if (clave && vistas.has(clave)) continue;
+    if (clave) vistas.add(clave);
+    out.push(item);
+  }
+  return out;
+}
+
 function deduplicarPersonal() {
   if (!Array.isArray(estado.personal) || estado.personal.length < 2) return;
   const mapa = new Map();
@@ -626,10 +645,22 @@ function deduplicarPersonal() {
       existente.cursosAprobados = Array.from(
         new Set([...(existente.cursosAprobados || []), ...(ef.cursosAprobados || [])])
       );
-      existente.historial = [...(existente.historial || []), ...(ef.historial || [])];
-      existente.sanciones = [...(existente.sanciones || []), ...(ef.sanciones || [])];
-      existente.licencias = [...(existente.licencias || []), ...(ef.licencias || [])];
-      existente.notificaciones = [...(existente.notificaciones || []), ...(ef.notificaciones || [])];
+      existente.historial = deduplicarListaPorClave(
+        [...(existente.historial || []), ...(ef.historial || [])],
+        (h) => h?.id || `${h?.fecha || ""}|${h?.detalle || ""}`
+      );
+      existente.sanciones = deduplicarListaPorClave(
+        [...(existente.sanciones || []), ...(ef.sanciones || [])],
+        (s) => s?.id || `${s?.acta || ""}|${s?.fecha || ""}|${s?.motivo || ""}`
+      );
+      existente.licencias = deduplicarListaPorClave(
+        [...(existente.licencias || []), ...(ef.licencias || [])],
+        (l) => l?.id || `${l?.acta || ""}|${l?.inicioEn || ""}|${l?.motivo || ""}`
+      );
+      existente.notificaciones = deduplicarListaPorClave(
+        [...(existente.notificaciones || []), ...(ef.notificaciones || [])],
+        (n) => n?.id || `${n?.tipo || ""}|${n?.fecha || ""}|${n?.titulo || ""}`
+      );
     }
   }
   estado.personal = resultado;
@@ -1062,6 +1093,7 @@ function normalizarEstadoObjeto(parsed) {
   if (!parsed || typeof parsed !== "object") return base;
   return {
     version: Number(parsed.version) || 0,
+    resetEpoch: Number(parsed.resetEpoch) || 0,
     cursos: Array.isArray(parsed.cursos) ? parsed.cursos : base.cursos,
     personal: Array.isArray(parsed.personal) ? parsed.personal : base.personal,
     escalaRangos: Array.isArray(parsed.escalaRangos) ? parsed.escalaRangos : base.escalaRangos,
@@ -1069,8 +1101,7 @@ function normalizarEstadoObjeto(parsed) {
     auditoria: Array.isArray(parsed.auditoria) ? parsed.auditoria : [],
     vistaLegajo: ["publico", "privado", "sanciones", "bandeja"].includes(parsed.vistaLegajo)
       ? parsed.vistaLegajo
-      : "publico",
-    rangoSesionPrueba: "Recluta"
+      : "publico"
   };
 }
 
@@ -1087,14 +1118,39 @@ function cargarEstado() {
 const estado = cargarEstado();
 cargarVinculoLocal();
 
-async function sincronizarSupabaseGuardar() {
+async function obtenerVersionRemotaActual() {
+  try {
+    const { data, error } = await supabase
+      .from(TABLA_ESTADO)
+      .select("datos")
+      .eq("id", ID_REGISTRO)
+      .maybeSingle();
+    if (error || !data?.datos) return { version: 0, resetEpoch: 0 };
+    return {
+      version: Number(data.datos.version) || 0,
+      resetEpoch: Number(data.datos.resetEpoch) || 0
+    };
+  } catch {
+    return { version: 0, resetEpoch: 0 };
+  }
+}
+
+async function sincronizarSupabaseGuardar(forzarRemoto = false) {
   if (guardandoSupabase) {
     pendienteGuardarSupabase = true;
+    pendienteForzarRemoto = pendienteForzarRemoto || forzarRemoto;
     return;
   }
   guardandoSupabase = true;
   try {
-    estado.version = (Number(estado.version) || 0) + 1;
+    const remoto = await obtenerVersionRemotaActual();
+    if (forzarRemoto) {
+      estado.resetEpoch = Math.max(Number(estado.resetEpoch) || 0, remoto.resetEpoch) + 1;
+      estado.version = Math.max(Number(estado.version) || 0, remoto.version) + 1;
+    } else {
+      estado.version = Math.max(Number(estado.version) || 0, remoto.version) + 1;
+    }
+
     const { error } = await supabase
       .from(TABLA_ESTADO)
       .upsert(
@@ -1113,13 +1169,15 @@ async function sincronizarSupabaseGuardar() {
   } finally {
     guardandoSupabase = false;
     if (pendienteGuardarSupabase) {
+      const nextForzar = pendienteForzarRemoto;
       pendienteGuardarSupabase = false;
-      sincronizarSupabaseGuardar();
+      pendienteForzarRemoto = false;
+      sincronizarSupabaseGuardar(nextForzar);
     }
   }
 }
 
-function guardarEstado(sincronizarRemoto = true) {
+function guardarEstado(sincronizarRemoto = true, forzarRemoto = false) {
   deduplicarPersonal();
   try {
     localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
@@ -1127,16 +1185,21 @@ function guardarEstado(sincronizarRemoto = true) {
     // ignorar
   }
   if (sincronizarRemoto) {
-    sincronizarSupabaseGuardar();
+    sincronizarSupabaseGuardar(forzarRemoto);
   }
 }
 
 function aplicarDatosRemotosSiSonMasNuevos(datosRemotos) {
   if (!datosRemotos || typeof datosRemotos !== "object") return false;
   const normalizado = normalizarEstadoObjeto(datosRemotos);
+  const epochRemoto = Number(normalizado.resetEpoch) || 0;
+  const epochLocal = Number(estado.resetEpoch) || 0;
   const verRemota = Number(normalizado.version) || 0;
   const verLocal = Number(estado.version) || 0;
-  if (verLocal > 0 && verRemota < verLocal) return false;
+
+  if (epochRemoto < epochLocal) return false;
+  if (epochRemoto === epochLocal && verLocal > 0 && verRemota < verLocal) return false;
+
   Object.assign(estado, normalizado);
   deduplicarPersonal();
   asegurarFichaVinculada(vinculoDiscord);
@@ -1489,50 +1552,53 @@ function renderizarBannerVinculoDiscord() {
           : ""
       }
       <div class="item-acciones">
-        <button type="button" class="btn-editar" id="btn-resync-discord">Reverificar roles</button>
+        <button type="button" class="btn-editar" id="btn-resync-discord" ${reverificandoRoles ? "disabled" : ""}>
+          ${reverificandoRoles ? "Reverificando..." : "Reverificar roles"}
+        </button>
         <button type="button" class="btn-borrar" id="btn-desvincular-discord">Desvincular Discord</button>
       </div>
     `;
-    Banner.querySelector("#btn-resync-discord")?.addEventListener("click", async (e) => {
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  estadoValidacionCodigo = { tipo: "info", mensaje: "Reverificando roles con Discord..." };
-  renderizarBannerVinculoDiscord();
 
-  try {
-    const { data, error } = await supabase.auth.refreshSession();
-    if (error) throw error;
+    banner.querySelector("#btn-resync-discord")?.addEventListener("click", async () => {
+      if (reverificandoRoles) return;
+      reverificandoRoles = true;
+      estadoValidacionCodigo = { tipo: "info", mensaje: "Reverificando roles con Discord..." };
+      renderizarBannerVinculoDiscord();
 
-    if (data?.session) {
-      await procesarSesionSupabase(data.session, { registrarEvento: false });
-      estadoValidacionCodigo = {
-        tipo: vinculoDiscord.verificadoEnServidor ? "ok" : "error",
-        mensaje: vinculoDiscord.verificadoEnServidor
-          ? `Roles actualizados: ${obtenerRangoEfectivo()}.`
-          : "Sesión activa, pero el servidor no devolvió roles verificados."
-      };
-    } else if (vinculoDiscord.vinculado && vinculoDiscord.metodoVinculo === "codigo_bot") {
-      estadoValidacionCodigo = {
-        tipo: "info",
-        mensaje: "Vinculado por código de bot: pedí un código nuevo al bot si cambió tu rol."
-      };
-    } else {
-      estadoValidacionCodigo = {
-        tipo: "error",
-        mensaje: "No hay sesión OAuth activa. Tocá 'Vincular con Discord (OAuth)'."
-      };
-    }
-  } catch (err) {
-    console.error("Error al reverificar Discord:", err);
-    estadoValidacionCodigo = {
-      tipo: "error",
-      mensaje: `Error al reverificar: ${err?.message || "fallo de red"}`
-    };
-  } finally {
-    btn.disabled = false;
-    renderizarTodo();
-  }
-});
+      try {
+        const { data, error } = await supabase.auth.refreshSession();
+        if (error) throw error;
+
+        if (data?.session) {
+          await procesarSesionSupabase(data.session, { registrarEvento: false });
+          estadoValidacionCodigo = {
+            tipo: vinculoDiscord.verificadoEnServidor ? "ok" : "error",
+            mensaje: vinculoDiscord.verificadoEnServidor
+              ? `Roles actualizados: ${obtenerRangoEfectivo()}.`
+              : "Sesión activa, pero el servidor no devolvió roles verificados."
+          };
+        } else if (vinculoDiscord.vinculado && vinculoDiscord.metodoVinculo === "codigo_bot") {
+          estadoValidacionCodigo = {
+            tipo: "info",
+            mensaje: "Vinculado por código de bot: pedí un código nuevo al bot si cambió tu rol."
+          };
+        } else {
+          estadoValidacionCodigo = {
+            tipo: "error",
+            mensaje: "No hay sesión OAuth activa. Tocá 'Vincular con Discord (OAuth)'."
+          };
+        }
+      } catch (err) {
+        console.error("Error al reverificar Discord:", err);
+        estadoValidacionCodigo = {
+          tipo: "error",
+          mensaje: `Error al reverificar: ${err?.message || "fallo de red"}`
+        };
+      } finally {
+        reverificandoRoles = false;
+        renderizarTodo();
+      }
+    });
 
     banner.querySelector("#btn-desvincular-discord")?.addEventListener("click", desvincularDiscord);
   }
@@ -2052,10 +2118,16 @@ function renderizarDocencia() {
       doc.meritoAprobado = aprobado;
       doc.revisadoPor = rangoActual;
 
-      const inst = estado.personal.find((p) => normalizarClave(p.nombre) === normalizarClave(doc.instructorNombre));
+      const inst =
+        (doc.instructorId && estado.personal.find((p) => p.id === doc.instructorId)) ||
+        estado.personal.find((p) => normalizarClave(p.nombre) === normalizarClave(doc.instructorNombre));
       if (inst) {
         inst.merito += aprobado;
-        inst.historial.unshift({ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Docencia "${doc.tema}": +${aprobado}` });
+        inst.historial.unshift({
+          id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          fecha: new Date().toLocaleDateString("es-AR"),
+          detalle: `Docencia "${doc.tema}": +${aprobado}`
+        });
       }
       doc.participantes.forEach((part) => {
         const ef =
@@ -2068,7 +2140,11 @@ function renderizarDocencia() {
         ef.entrenosHoy += 1;
         ef.entrenamientosRealizados += 1;
         ef.merito += pts;
-        ef.historial.unshift({ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Informe "${doc.tema}": +${pts}` });
+        ef.historial.unshift({
+          id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          fecha: new Date().toLocaleDateString("es-AR"),
+          detalle: `Informe "${doc.tema}": +${pts}`
+        });
       });
 
       registrarAuditoria("DOCENCIA_APROBADA", `${doc.instructorNombre} +${aprobado} (${doc.tema}).`);
@@ -2450,7 +2526,15 @@ formPersonal?.addEventListener("submit", (e) => {
     recomendacion: "Sin recomendar",
     instructorRec: "",
     cursosAprobados: [],
-    historial: merito ? [{ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Alta con ${merito} mérito.` }] : [],
+    historial: merito
+      ? [
+          {
+            id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            fecha: new Date().toLocaleDateString("es-AR"),
+            detalle: `Alta con ${merito} mérito.`
+          }
+        ]
+      : [],
     sanciones: [],
     licencias: [],
     notificaciones: []
@@ -2510,7 +2594,11 @@ formAcreditar?.addEventListener("submit", (e) => {
   ef.cursosHoy += 1;
   ef.merito += cu.bono;
   ef.cursosAprobados.push(`${cu.titulo} (${cu.categoria})`);
-  ef.historial.unshift({ fecha: new Date().toLocaleDateString("es-AR"), detalle: `Curso ${cu.titulo} (+${cu.bono}) por ${usuario.apodo}` });
+  ef.historial.unshift({
+    id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    fecha: new Date().toLocaleDateString("es-AR"),
+    detalle: `Curso ${cu.titulo} (+${cu.bono}) por ${usuario.apodo}`
+  });
   registrarAuditoria("CURSO_APROBADO", `${usuario.apodo} acreditó ${cu.titulo} a ${ef.nombre} (+${cu.bono}).`);
   guardarEstado();
   renderizarTodo();
@@ -2590,6 +2678,7 @@ formDocencia?.addEventListener("submit", (e) => {
   });
   estado.docencia.unshift({
     id: `doc-${Date.now()}`,
+    instructorId: inst.id,
     instructorNombre: inst.nombre,
     tema,
     acta,
@@ -2727,8 +2816,7 @@ document.getElementById("btn-importar-json")?.addEventListener("click", () => {
     const normalizado = normalizarEstadoObjeto(parsed);
     Object.assign(estado, normalizado);
     deduplicarPersonal();
-    localStorage.setItem(CLAVE_ESTADO, JSON.stringify(estado));
-    sincronizarSupabaseGuardar();
+    guardarEstado(true, true);
     renderizarTodo();
   } catch {
     window.alert("El JSON pegado no es válido.");
@@ -2741,7 +2829,7 @@ document.getElementById("btn-restablecer")?.addEventListener("click", () => {
   localStorage.removeItem(CLAVE_ESTADO);
   localStorage.removeItem(CLAVE_VINCULO_DISCORD);
   Object.assign(estado, clonarEstadoInicial());
-  sincronizarSupabaseGuardar();
+  guardarEstado(true, true);
   filasDocencia = [{ filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false }];
   activarSeccion("inicio");
   renderizarTodo();
