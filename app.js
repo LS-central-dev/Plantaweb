@@ -7,8 +7,8 @@ const TABLA_ESTADO = "estado_app";
 const TABLA_CODIGOS_DISCORD = "codigos_vinculacion_discord";
 const ID_REGISTRO = "principal";
 
-// Edge Function de Supabase para verificar roles reales de Discord en servidor
-const DISCORD_VERIFY_ENDPOINT = "https://vjnwmjssieootdzkqrdw.supabase.co/functions/v1/verificar-discord";
+// Edge Function de Supabase para sincronizar/verificar roles reales de Discord en servidor
+const DISCORD_VERIFY_ENDPOINT = "https://vjnwmjssieootdzkqrdw.supabase.co/functions/v1/sync-discord-roles";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: {
