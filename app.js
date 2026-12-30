@@ -290,6 +290,13 @@ const MAPA_ROLES_DISCORD = {
   "recluta": "Recluta"
 };
 
+const ROLES_NO_RANGO = new Set([
+  "server booster",
+  "div. infanteria",
+  "div. blindada",
+  "div. aerea"
+]);
+
 function normalizarClave(texto) {
   return String(texto || "")
     .normalize("NFD")
@@ -313,21 +320,24 @@ function resolverRangoDesdeRolesDiscord(rolesDiscord = []) {
   for (const rol of rolesDiscord) {
     const raw = typeof rol === "string" ? rol : rol?.name || rol?.role_name || rol?.id || "";
     const clave = normalizarClave(raw);
+    if (!clave || ROLES_NO_RANGO.has(clave)) continue;
+
     let rangoMap = MAPA_ROLES_DISCORD[clave];
 
     if (!rangoMap) {
-      if (clave.startsWith("general")) rangoMap = "General";
-      else if (clave.startsWith("comandante")) rangoMap = "Comandante";
-      else if (clave.startsWith("teniente coronel")) rangoMap = "Teniente coronel";
-      else if (clave.startsWith("capitan")) rangoMap = "Capitán";
-      else if (clave.startsWith("teniente")) rangoMap = "Teniente";
-      else if (clave.startsWith("sub. teniente") || clave.startsWith("subteniente")) rangoMap = "Subteniente";
-      else if (clave.startsWith("srt. mayor") || clave.startsWith("sargento mayor")) rangoMap = "Sargento mayor";
+      if (clave.includes("general")) rangoMap = "General";
+      else if (clave.includes("comandante")) rangoMap = "Comandante";
+      else if (clave.includes("teniente coronel")) rangoMap = "Teniente coronel";
+      else if (clave.includes("capitan")) rangoMap = "Capitán";
+      else if (clave.includes("sub. teniente") || clave.includes("subteniente")) rangoMap = "Subteniente";
+      else if (clave.includes("teniente")) rangoMap = "Teniente";
+      else if (clave.includes("srt. mayor") || clave.includes("sargento mayor")) rangoMap = "Sargento mayor";
       else if (clave.includes("sargento primero") || clave.includes("sargentos primero")) rangoMap = "Sargento primero";
-      else if (clave.startsWith("sargento segundo")) rangoMap = "Sargento segundo";
-      else if (clave.startsWith("cabo primero")) rangoMap = "Cabo primero";
-      else if (clave.startsWith("cabo segundo")) rangoMap = "Cabo segundo";
-      else if (clave.startsWith("soldado raso")) rangoMap = "Soldado raso";
+      else if (clave.includes("sargento segundo")) rangoMap = "Sargento segundo";
+      else if (clave.includes("cabo primero")) rangoMap = "Cabo primero";
+      else if (clave.includes("cabo segundo")) rangoMap = "Cabo segundo";
+      else if (clave.includes("soldado raso")) rangoMap = "Soldado raso";
+      else if (clave.includes("recluta")) rangoMap = "Recluta";
     }
 
     if (!rangoMap) continue;
@@ -476,6 +486,13 @@ function guardarVinculoLocal() {
     // ignorar
   }
 }
+
+window.lsLimpiarTodoLocal = function () {
+  localStorage.removeItem(CLAVE_ESTADO);
+  localStorage.removeItem(CLAVE_VINCULO_DISCORD);
+  supabase.auth.signOut().catch(() => {});
+  window.location.reload();
+};
 
 function obtenerRangoEfectivo() {
   return vinculoDiscord.vinculado ? (vinculoDiscord.rangoVerificado || "Recluta") : "Recluta";
@@ -2453,6 +2470,7 @@ document.getElementById("btn-restablecer")?.addEventListener("click", () => {
   if (!puedeDarBajaLocal(obtenerRangoEfectivo())) return window.alert("Solo Comandante y General.");
   desarmarBaja();
   localStorage.removeItem(CLAVE_ESTADO);
+  localStorage.removeItem(CLAVE_VINCULO_DISCORD);
   Object.assign(estado, clonarEstadoInicial());
   sincronizarSupabaseGuardar();
   filasDocencia = [{ filtro: "", efectivoId: "", asis: true, cond: true, ejec: true, fe: false }];
